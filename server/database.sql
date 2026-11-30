@@ -1,5 +1,7 @@
 
-CREATE DATABASE IF NOT EXISTS taskflow_db;
+CREATE DATABASE IF NOT EXISTS taskflow_db
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_unicode_ci;
 USE taskflow_db;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -9,7 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
     password VARCHAR(255) NOT NULL,
     role ENUM('Administrator', 'Project Manager', 'Team Member')
         NOT NULL DEFAULT 'Team Member',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_users_role (role)
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -22,7 +25,9 @@ CREATE TABLE IF NOT EXISTS projects (
     status ENUM('Active', 'Completed', 'On Hold') DEFAULT 'Active',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (manager_id) REFERENCES users(user_id)
-        ON DELETE SET NULL
+        ON DELETE SET NULL,
+    INDEX idx_projects_manager (manager_id),
+    INDEX idx_projects_status (status)
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -41,7 +46,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     FOREIGN KEY (assigned_to) REFERENCES users(user_id)
         ON DELETE SET NULL,
     FOREIGN KEY (created_by) REFERENCES users(user_id)
-        ON DELETE SET NULL
+        ON DELETE SET NULL,
+    INDEX idx_tasks_project_status (project_id, status),
+    INDEX idx_tasks_assignee_status (assigned_to, status),
+    INDEX idx_tasks_due_date (due_date)
 );
 
 CREATE TABLE IF NOT EXISTS task_history (
@@ -54,5 +62,6 @@ CREATE TABLE IF NOT EXISTS task_history (
     FOREIGN KEY (task_id) REFERENCES tasks(task_id)
         ON DELETE CASCADE,
     FOREIGN KEY (changed_by) REFERENCES users(user_id)
-        ON DELETE SET NULL
+        ON DELETE SET NULL,
+    INDEX idx_task_history_task_changed (task_id, changed_at)
 );
