@@ -1,348 +1,531 @@
-
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import "./App.css";
 
-function App() {
-  const [tasks, setTasks] = useState([]);
-  const [showForm, setShowForm] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
+const STATUSES = ["To Do", "In Progress", "Done"];
+const ROLES = ["Administrator", "Project Manager", "Team Member"];
 
-  const [newTask, setNewTask] = useState({
+function readSavedUser() {
+  try {
+    return JSON.parse(localStorage.getItem("taskflow-user")) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function request(path, options = {}) {
+  const token = localStorage.getItem("taskflow-token");
+  const response = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.message || "The request could not be completed.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function fetchWorkspace(role) {
+  const [tasks, projects] = await Promise.all([request("/tasks"), request("/projects")]);
+  const users = role === "Team Member" ? [] : await request("/users");
+  return { tasks, projects, users };
+}
+
+function formatDate(date) {
+  if (!date) return "No deadline";
+  return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function App() {
+  const [user, setUser] = useState(readSavedUser);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [checkingSetup, setCheckingSetup] = useState(true);
+  const [page, setPage] = useState("Dashboard");
+  const [tasks, setTasks] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [showUserForm, setShowUserForm] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
+  const [taskForm, setTaskForm] = useState({
     title: "",
-    project: "",
+    description: "",
+    projectId: "",
+    assigneeId: "",
     priority: "Medium",
     due: "",
   });
+  const [projectForm, setProjectForm] = useState({ name: "", description: "", due: "" });
+  const [userForm, setUserForm] = useState({ name: "", email: "", password: "", role: "Team Member" });
+  const [saving, setSaving] = useState(false);
+  const [historyTask, setHistoryTask] = useState(null);
+  const [history, setHistory] = useState([]);
 
-  // Retrieve tasks from MySQL
-  async function fetchTasks() {
+  const canManage = user?.role === "Administrator" || user?.role === "Project Manager";
+  const isAdmin = user?.role === "Administrator";
+
+  const loadWorkspace = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    setError("");
     try {
-      const response = await fetch("http://localhost:5000/api/tasks");
-
-      if (!response.ok) {
-        throw new Error("Failed to retrieve tasks.");
-      }
-
-      const data = await response.json();
-      setTasks(data);
-      setError("");
-    } catch (err) {
-      console.error("Error fetching tasks:", err);
-      setError("Unable to load tasks. Please check your backend server.");
+      const workspace = await fetchWorkspace(user.role);
+      setTasks(workspace.tasks);
+      setProjects(workspace.projects);
+      setUsers(workspace.users);
+    } catch (loadError) {
+      setError(loadError.message);
+      if (loadError.status === 401) signOut();
     } finally {
       setLoading(false);
     }
-  }
+  }, [user]);
 
   useEffect(() => {
-    fetchTasks();
+    request("/auth/status")
+      .then(({ setupRequired: needsSetup }) => {
+        setSetupRequired(needsSetup);
+        if (needsSetup) setAuthMode("register");
+      })
+      .catch((setupError) => setError(setupError.message))
+      .finally(() => setCheckingSetup(false));
   }, []);
 
-  // Calculate dashboard statistics
-  const completed = tasks.filter((task) => task.status === "Done").length;
-  const pending = tasks.filter((task) => task.status === "To Do").length;
-  const inProgress = tasks.filter(
-    (task) => task.status === "In Progress"
-  ).length;
+  useEffect(() => {
+    if (checkingSetup || !user) return undefined;
+    let active = true;
+    fetchWorkspace(user.role)
+      .then((workspace) => {
+        if (!active) return;
+        setTasks(workspace.tasks);
+        setProjects(workspace.projects);
+        setUsers(workspace.users);
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setError(loadError.message);
+        if (loadError.status === 401) {
+          localStorage.removeItem("taskflow-token");
+          localStorage.removeItem("taskflow-user");
+          setUser(null);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [checkingSetup, user]);
 
-  // Save a new task to MySQL
-  async function addTask(e) {
-    e.preventDefault();
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(""), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
-    if (!newTask.title.trim() || !newTask.project.trim()) {
-      return;
-    }
+  const today = new Date();
+  const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const overdueTasks = tasks.filter((task) => task.status !== "Done" && task.due && task.due < todayString);
+  const dueSoonTasks = tasks.filter((task) => {
+    if (!task.due || task.status === "Done" || task.due < todayString) return false;
+    const daysLeft = Math.ceil((new Date(`${task.due}T00:00:00`) - new Date(`${todayString}T00:00:00`)) / 86400000);
+    return daysLeft <= 3;
+  });
+  const completedTasks = tasks.filter((task) => task.status === "Done").length;
+  const inProgressTasks = tasks.filter((task) => task.status === "In Progress").length;
+  const todoTasks = tasks.filter((task) => task.status === "To Do").length;
+  const completionRate = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
+  const visibleTasks = useMemo(() => tasks.filter((task) => {
+    const matchesStatus = statusFilter === "All statuses" || task.status === statusFilter;
+    const query = search.trim().toLowerCase();
+    const matchesSearch = !query || [task.title, task.project, task.assignee]
+      .some((value) => value?.toLowerCase().includes(query));
+    const matchesDeadlines = page !== "Deadlines" || (task.status !== "Done" && task.due);
+    return matchesStatus && matchesSearch && matchesDeadlines;
+  }), [tasks, statusFilter, search, page]);
+
+  function signOut() {
+    localStorage.removeItem("taskflow-token");
+    localStorage.removeItem("taskflow-user");
+    setUser(null);
+    setTasks([]);
+    setProjects([]);
+    setUsers([]);
+    setError("");
+  }
+
+  async function submitAuth(event) {
+    event.preventDefault();
     setSaving(true);
     setError("");
-
     try {
-      const response = await fetch("http://localhost:5000/api/tasks", {
+      const route = authMode === "register" ? "/auth/register" : "/auth/login";
+      const result = await request(route, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(newTask),
+        body: JSON.stringify(authForm),
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to save task.");
-      }
-
-      // Refresh tasks using the database records
-      await fetchTasks();
-
-      setNewTask({
-        title: "",
-        project: "",
-        priority: "Medium",
-        due: "",
-      });
-
-      setShowForm(false);
-    } catch (err) {
-      console.error("Error saving task:", err);
-      setError(err.message || "Unable to save task.");
+      localStorage.setItem("taskflow-token", result.token);
+      localStorage.setItem("taskflow-user", JSON.stringify(result.user));
+      setLoading(true);
+      setUser(result.user);
+      setPage("Dashboard");
+      setSetupRequired(false);
+      setAuthForm({ name: "", email: "", password: "" });
+    } catch (authError) {
+      setError(authError.message);
     } finally {
       setSaving(false);
     }
   }
 
-  // Update task status (backend connection will be added next)
- async function updateStatus(id, status) {
+  async function submitProject(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
     try {
-        const response = await fetch(
-            `http://localhost:5000/api/tasks/${id}/status`,
-            {
-                method: "PATCH",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ status }),
-            }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.message || "Failed to update status");
-        }
-
-        setTasks((currentTasks) =>
-            currentTasks.map((task) =>
-                task.id === id ? { ...task, status } : task
-            )
-        );
-    } catch (error) {
-        console.error("Status update error:", error);
-        alert(error.message);
+      await request("/projects", { method: "POST", body: JSON.stringify(projectForm) });
+      setProjectForm({ name: "", description: "", due: "" });
+      setShowProjectForm(false);
+      setNotice("Project created.");
+      await loadWorkspace();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
     }
-}
+  }
 
-  return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-icon">T</span> TaskFlow
-        </div>
+  async function submitTask(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await request("/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          ...taskForm,
+          projectId: Number(taskForm.projectId),
+          assigneeId: taskForm.assigneeId ? Number(taskForm.assigneeId) : null,
+        }),
+      });
+      setTaskForm({ title: "", description: "", projectId: "", assigneeId: "", priority: "Medium", due: "" });
+      setShowTaskForm(false);
+      setNotice("Task assigned.");
+      await loadWorkspace();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
-        <p className="nav-label">WORKSPACE</p>
-        <a className="nav-item active">▦ <span>Dashboard</span></a>
-        <a className="nav-item">▣ <span>Projects</span></a>
-        <a className="nav-item">✓ <span>My Tasks</span></a>
-        <a className="nav-item">◷ <span>Deadlines</span></a>
+  async function submitUser(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await request("/users", { method: "POST", body: JSON.stringify(userForm) });
+      setUserForm({ name: "", email: "", password: "", role: "Team Member" });
+      setShowUserForm(false);
+      setNotice("Account created.");
+      await loadWorkspace();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
-        <div className="sidebar-bottom">
-          <div className="profile">
-            <div className="avatar">A</div>
-            <div>
-              <strong>Administrator</strong>
-              <small>Admin Account</small>
+  async function changeStatus(task, status) {
+    const previous = task.status;
+    setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status } : item));
+    try {
+      await request(`/tasks/${task.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setNotice("Task status updated.");
+    } catch (updateError) {
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: previous } : item));
+      setError(updateError.message);
+      if (updateError.status === 401) signOut();
+    }
+  }
+
+  async function openHistory(task) {
+    setHistoryTask(task);
+    setHistory([]);
+    try {
+      setHistory(await request(`/tasks/${task.id}/history`));
+    } catch (historyError) {
+      setError(historyError.message);
+      setHistoryTask(null);
+    }
+  }
+
+  if (checkingSetup) {
+    return <div className="screen-state"><span className="spinner" />Connecting to TaskFlow...</div>;
+  }
+
+  if (!user) {
+    return (
+      <div className="auth-page">
+        <div className="auth-aside">
+          <div className="brand brand-light"><span className="brand-mark">T</span>TaskFlow</div>
+          <div className="auth-message">
+            <span className="eyebrow">LESS CHAOS. MORE PROGRESS.</span>
+            <h1>Good work happens when everyone knows what’s next.</h1>
+            <p>One calm place for your team’s projects, tasks, and deadlines.</p>
+            <div className="auth-mini-board">
+              <span><i className="dot dot-blue" /> Plan together</span>
+              <span><i className="dot dot-yellow" /> Stay on track</span>
+              <span><i className="dot dot-green" /> Get it done</span>
             </div>
           </div>
+          <span className="auth-footnote">TaskFlow · Simple project and assignment tracking</span>
+        </div>
+        <main className="auth-content">
+          <form className="auth-card" onSubmit={submitAuth}>
+            <span className="eyebrow">{setupRequired ? "GET STARTED" : "WELCOME BACK"}</span>
+            <h2>{setupRequired ? "Create your workspace" : "Sign in to TaskFlow"}</h2>
+            <p className="muted">{setupRequired
+              ? "Your first account will be the workspace administrator."
+              : "Pick up where your team left off."}</p>
+            {error && <p className="alert alert-error" role="alert">{error}</p>}
+            {setupRequired && (
+              <label>
+                Full name
+                <input autoComplete="name" value={authForm.name} onChange={(event) => setAuthForm({ ...authForm, name: event.target.value })} required maxLength="100" />
+              </label>
+            )}
+            <label>
+              Email address
+              <input type="email" autoComplete="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} required />
+            </label>
+            <label>
+              Password
+              <input type="password" autoComplete={setupRequired ? "new-password" : "current-password"} minLength={setupRequired ? 8 : undefined} value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required />
+              {setupRequired && <small>Use at least 8 characters.</small>}
+            </label>
+            <button className="button button-primary button-wide" disabled={saving}>{saving ? "Please wait..." : setupRequired ? "Create administrator" : "Sign in"}</button>
+            {!setupRequired && <p className="auth-help">Need access? Ask your TaskFlow administrator to create an account.</p>}
+          </form>
+        </main>
+      </div>
+    );
+  }
+
+  const navigation = [
+    { title: "WORKSPACE", items: [
+      ["Dashboard", "▦"],
+      ["Projects", "▣"],
+      [isAdmin ? "All Tasks" : user.role === "Team Member" ? "My Tasks" : "All Tasks", "✓"],
+      ["Deadlines", "◷"],
+    ] },
+    ...(isAdmin ? [{ title: "ADMINISTRATION", items: [["Team", "♧"]] }] : []),
+  ];
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">T</span><span>TaskFlow</span></div>
+        {navigation.map((group) => (
+          <div className="nav-group" key={group.title}>
+            <p className="nav-label">{group.title}</p>
+            {group.items.map(([label, icon]) => (
+              <button key={label} className={`nav-item ${page === label ? "active" : ""}`} onClick={() => { setPage(label); setError(""); }}>
+                <span className="nav-icon">{icon}</span><span>{label}</span>
+                {label === "Deadlines" && overdueTasks.length > 0 && <span className="nav-badge">{overdueTasks.length}</span>}
+              </button>
+            ))}
+          </div>
+        ))}
+        <div className="sidebar-bottom">
+          <div className="sidebar-note">
+            <span className="note-icon">✦</span>
+            <strong>Small steps add up.</strong>
+            <span>Keep your team moving forward.</span>
+          </div>
+          <button className="profile-button" onClick={signOut} title="Sign out">
+            <span className="avatar">{user.name?.charAt(0).toUpperCase()}</span>
+            <span className="profile-copy"><strong>{user.name}</strong><small>{user.role}</small></span>
+            <span className="signout-icon">↗</span>
+          </button>
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main-content">
         <header className="topbar">
-          <div>
-            <span className="breadcrumb">Workspace /</span> Dashboard
-          </div>
-          <div className="top-user">
-            <div className="avatar">A</div>
-            <span>Administrator</span>
+          <div className="breadcrumb">Workspace <span>/</span> <strong>{page}</strong></div>
+          <div className="topbar-right">
+            <span className="today-label">{new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span>
+            <span className="top-avatar">{user.name?.charAt(0).toUpperCase()}</span>
           </div>
         </header>
 
-        <section className="content">
-          <div className="welcome">
-            <div>
-              <p className="eyebrow">OVERVIEW</p>
-              <h1>Project Dashboard</h1>
-              <p className="subheading">
-                Track your team's projects and stay on top of tasks.
-              </p>
-            </div>
+        <div className="page-content">
+          {error && <div className="alert alert-error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError("")}>×</button></div>}
+          {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
-            <button
-              className="primary-btn"
-              onClick={() => {
-                setShowForm(!showForm);
-                setError("");
-              }}
-            >
-              + Add New Task
-            </button>
-          </div>
-
-          {error && <p className="error-message">{error}</p>}
-
-          {showForm && (
-            <form className="task-form" onSubmit={addTask}>
-              <h3>Create a new task</h3>
-
-              <input
-                placeholder="Task title"
-                value={newTask.title}
-                onChange={(e) =>
-                  setNewTask({ ...newTask, title: e.target.value })
-                }
-                required
-              />
-
-              <input
-                placeholder="Project name"
-                value={newTask.project}
-                onChange={(e) =>
-                  setNewTask({ ...newTask, project: e.target.value })
-                }
-                required
-              />
-
-              <select
-                value={newTask.priority}
-                onChange={(e) =>
-                  setNewTask({ ...newTask, priority: e.target.value })
-                }
-              >
-                <option>Low</option>
-                <option>Medium</option>
-                <option>High</option>
-              </select>
-
-              <input
-                type="date"
-                value={newTask.due}
-                onChange={(e) =>
-                  setNewTask({ ...newTask, due: e.target.value })
-                }
-              />
-
-              <button
-                className="primary-btn"
-                type="submit"
-                disabled={saving}
-              >
-                {saving ? "Saving..." : "Save Task"}
-              </button>
-            </form>
+          {page === "Dashboard" && (
+            <>
+              <div className="page-heading">
+                <div><span className="eyebrow">YOUR TEAM AT A GLANCE</span><h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, {user.name.split(" ")[0]} <span className="wave">✦</span></h1>
+                  <p>Here’s what’s happening across your projects today.</p></div>
+                {canManage && <button className="button button-primary" onClick={() => { setShowTaskForm(!showTaskForm); setError(""); }}>＋ New task</button>}
+              </div>
+              {showTaskForm && <TaskForm form={taskForm} setForm={setTaskForm} projects={projects} users={users} onSubmit={submitTask} onCancel={() => setShowTaskForm(false)} saving={saving} />}
+              <section className="stat-grid" aria-label="Task summary">
+                <StatCard label="Total tasks" value={tasks.length} hint="Across your workspace" color="blue" icon="▤" />
+                <StatCard label="Completed" value={completedTasks} hint={`${completionRate}% of all tasks`} color="green" icon="✓" />
+                <StatCard label="In progress" value={inProgressTasks} hint="Work underway" color="orange" icon="↗" />
+                <StatCard label="To do" value={todoTasks} hint="Ready to get started" color="violet" icon="◷" />
+              </section>
+              <div className="dashboard-grid">
+                <section className="panel project-panel">
+                  <div className="panel-heading"><div><h2>Projects</h2><p>A snapshot of your active work</p></div><button className="text-button" onClick={() => setPage("Projects")}>View all <span>→</span></button></div>
+                  {projects.length === 0 ? <EmptyState title="No projects yet" detail="Create a project to give your tasks a home." action={canManage ? <button className="text-button" onClick={() => { setPage("Projects"); setShowProjectForm(true); }}>Create a project →</button> : null} /> :
+                    <div className="project-list">{projects.slice(0, 4).map((project, index) => <ProjectRow key={project.id} project={project} index={index} />)}</div>}
+                </section>
+                <section className="panel reminders-panel">
+                  <div className="panel-heading"><div><h2>Coming up</h2><p>Deadlines to keep in view</p></div><span className="panel-icon">◷</span></div>
+                  {overdueTasks.length + dueSoonTasks.length === 0
+                    ? <div className="all-clear"><span>✓</span><strong>All clear</strong><p>No overdue tasks or deadlines in the next 3 days.</p></div>
+                    : <div className="reminder-list">{[...overdueTasks, ...dueSoonTasks].slice(0, 4).map((task) => <button className="reminder-item" key={task.id} onClick={() => { setPage("Deadlines"); }}>
+                      <span className={`reminder-dot ${task.due < todayString ? "is-overdue" : ""}`} />
+                      <span className="reminder-copy"><strong>{task.title}</strong><small>{task.project} · {task.due < todayString ? "Overdue" : "Due soon"}</small></span>
+                      <time>{formatDate(task.due)}</time>
+                    </button>)}</div>}
+                </section>
+              </div>
+              <TaskTable tasks={tasks.slice(0, 5)} canManage={canManage} loading={loading} onStatus={changeStatus} onHistory={openHistory} title="Tasks to keep in view" detail="Assignments with the nearest due dates" empty="Create or assign a task to get started." />
+            </>
           )}
 
-          <div className="stats">
-            <div className="stat-card">
-              <div className="stat-top">
-                <span>Total Tasks</span>
-                <span className="stat-icon blue">▤</span>
-              </div>
-              <h2>{tasks.length}</h2>
-              <small>All assigned tasks</small>
-            </div>
+          {page === "Projects" && (
+            <>
+              <div className="page-heading"><div><span className="eyebrow">PLAN AND ORGANIZE</span><h1>Projects</h1><p>Keep related tasks together and see how work is progressing.</p></div>
+                {canManage && <button className="button button-primary" onClick={() => { setShowProjectForm(!showProjectForm); setError(""); }}>＋ New project</button>}</div>
+              {showProjectForm && <ProjectForm form={projectForm} setForm={setProjectForm} onSubmit={submitProject} onCancel={() => setShowProjectForm(false)} saving={saving} />}
+              {loading ? <Loading /> : projects.length ? <div className="project-grid">{projects.map((project, index) => <ProjectCard key={project.id} project={project} index={index} onClick={() => { setPage("All Tasks"); setSearch(project.name); }} />)}</div> : <EmptyState title="Your project space is ready" detail={canManage ? "Create your first project, then add tasks and invite your team." : "Your assigned projects will show up here."} action={canManage && <button className="button button-primary" onClick={() => setShowProjectForm(true)}>Create a project</button>} />}
+            </>
+          )}
 
-            <div className="stat-card">
-              <div className="stat-top">
-                <span>Completed</span>
-                <span className="stat-icon green">✓</span>
-              </div>
-              <h2>{completed}</h2>
-              <small>Successfully finished</small>
-            </div>
+          {(page === "All Tasks" || page === "My Tasks" || page === "Deadlines") && (
+            <>
+              <div className="page-heading"><div><span className="eyebrow">{page === "Deadlines" ? "STAY AHEAD" : "MAKE IT HAPPEN"}</span><h1>{page}</h1><p>{page === "Deadlines" ? "See what’s due soon and what needs attention." : "Every assignment, in one clear view."}</p></div>
+                {canManage && <button className="button button-primary" onClick={() => { setShowTaskForm(!showTaskForm); setError(""); }}>＋ New task</button>}</div>
+              {showTaskForm && <TaskForm form={taskForm} setForm={setTaskForm} projects={projects} users={users} onSubmit={submitTask} onCancel={() => setShowTaskForm(false)} saving={saving} />}
+              {page === "Deadlines" && <div className="deadline-summary"><span><i className="deadline-dot overdue-dot" />{overdueTasks.length} overdue</span><span><i className="deadline-dot soon-dot" />{dueSoonTasks.length} due in 3 days</span></div>}
+              <div className="task-toolbar"><label className="search-field"><span>⌕</span><input aria-label="Search tasks" placeholder="Search tasks, projects, people..." value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+                <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All statuses</option>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></div>
+              <TaskTable tasks={visibleTasks} canManage={canManage} loading={loading} onStatus={changeStatus} onHistory={openHistory} title={page === "Deadlines" ? "Upcoming and overdue" : "Tasks"} detail={`${visibleTasks.length} ${visibleTasks.length === 1 ? "assignment" : "assignments"}`} empty={page === "Deadlines" ? "No upcoming or overdue deadlines. Nice work!" : "No tasks match your search yet."} />
+            </>
+          )}
 
-            <div className="stat-card">
-              <div className="stat-top">
-                <span>In Progress</span>
-                <span className="stat-icon orange">◷</span>
-              </div>
-              <h2>{inProgress}</h2>
-              <small>Currently being worked on</small>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-top">
-                <span>To Do</span>
-                <span className="stat-icon purple">☰</span>
-              </div>
-              <h2>{pending}</h2>
-              <small>Waiting to be started</small>
-            </div>
-          </div>
-
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Recent Tasks</h2>
-                <p>Manage and monitor your team's assignments.</p>
-              </div>
-              <span className="task-count">{tasks.length} tasks</span>
-            </div>
-
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>TASK NAME</th>
-                    <th>PROJECT</th>
-                    <th>PRIORITY</th>
-                    <th>DUE DATE</th>
-                    <th>STATUS</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {loading ? (
-                    <tr>
-                      <td colSpan="5" className="empty">
-                        Loading tasks...
-                      </td>
-                    </tr>
-                  ) : tasks.length === 0 ? (
-                    <tr>
-                      <td colSpan="5" className="empty">
-                        No tasks yet. Add your first task.
-                      </td>
-                    </tr>
-                  ) : (
-                    tasks.map((task) => (
-                      <tr key={task.id}>
-                        <td><strong>{task.title}</strong></td>
-                        <td>{task.project || "No project"}</td>
-                        <td>
-                          <span className={`priority ${task.priority.toLowerCase()}`}>
-                            {task.priority}
-                          </span>
-                        </td>
-                        <td>{task.due || "Not set"}</td>
-                        <td>
-                          <select
-                            className={`status ${task.status.toLowerCase().replace(" ", "-")}`}
-                            value={task.status}
-                            onChange={(e) =>
-                              updateStatus(task.id, e.target.value)
-                            }
-                          >
-                            <option>To Do</option>
-                            <option>In Progress</option>
-                            <option>Done</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <p className="footer">
-            TaskFlow © 2026 · Simple Project Task and Assignment Tracking System
-          </p>
-        </section>
+          {page === "Team" && isAdmin && (
+            <>
+              <div className="page-heading"><div><span className="eyebrow">WORKSPACE ACCESS</span><h1>Your team</h1><p>Manage the people and roles in your TaskFlow workspace.</p></div>
+                <button className="button button-primary" onClick={() => { setShowUserForm(!showUserForm); setError(""); }}>＋ Add teammate</button></div>
+              {showUserForm && <UserForm form={userForm} setForm={setUserForm} onSubmit={submitUser} onCancel={() => setShowUserForm(false)} saving={saving} />}
+              <section className="panel team-panel"><div className="panel-heading"><div><h2>Workspace members</h2><p>{users.length} people have access</p></div></div>
+                <div className="team-list">{users.map((member) => <div className="team-row" key={member.id}><span className="avatar">{member.name.charAt(0).toUpperCase()}</span><div className="team-person"><strong>{member.name}</strong><small>{member.email}</small></div><span className={`role-tag ${member.role.toLowerCase().replaceAll(" ", "-")}`}>{member.role}</span></div>)}</div>
+              </section>
+            </>
+          )}
+          <footer className="footer">TaskFlow <span>·</span> Simple project and assignment tracking</footer>
+        </div>
       </main>
+
+      {historyTask && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryTask(null); }}>
+        <section className="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title">
+          <button className="modal-close" aria-label="Close task history" onClick={() => setHistoryTask(null)}>×</button>
+          <span className="eyebrow">TASK ACTIVITY</span><h2 id="history-title">{historyTask.title}</h2><p className="muted">{historyTask.project}</p>
+          <div className="history-list">{history.length ? history.map((entry) => <div className="history-entry" key={entry.id}><span className="history-marker" /><div><strong>{entry.oldStatus} <span>→</span> {entry.newStatus}</strong><small>{entry.changedBy || "A teammate"} · {new Date(entry.changedAt).toLocaleString()}</small></div></div>) : <p className="empty-history">No status changes recorded yet.</p>}</div>
+        </section>
+      </div>}
     </div>
   );
+}
+
+function StatCard({ label, value, hint, color, icon }) {
+  return <article className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${color}`}>{icon}</span></div><strong className="stat-value">{value}</strong><small>{hint}</small></article>;
+}
+
+function ProjectRow({ project, index }) {
+  const percentage = project.taskCount ? Math.round((Number(project.completedCount || 0) / project.taskCount) * 100) : 0;
+  return <div className="project-row"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><div className="project-row-main"><div className="project-row-title"><strong>{project.name}</strong><span>{percentage}%</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><small>{project.taskCount} {project.taskCount === 1 ? "task" : "tasks"}{project.due ? ` · Due ${formatDate(project.due)}` : ""}</small></div></div>;
+}
+
+function ProjectCard({ project, index, onClick }) {
+  const total = Number(project.taskCount || 0);
+  const done = Number(project.completedCount || 0);
+  const percentage = total ? Math.round((done / total) * 100) : 0;
+  return <button className="project-card" onClick={onClick}><div className="project-card-top"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><span className="project-status"><i />{project.status}</span></div><h2>{project.name}</h2><p>{project.description || "A shared space for this project’s tasks and progress."}</p><div className="project-card-meta"><span>{total} {total === 1 ? "task" : "tasks"}</span><span>{project.due ? `Due ${formatDate(project.due)}` : "No deadline"}</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><div className="project-card-foot"><span>{done} completed</span><strong>{percentage}%</strong></div></button>;
+}
+
+function TaskTable({ tasks, canManage, loading, onStatus, onHistory, title, detail, empty }) {
+  return <section className="panel task-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{detail}</p></div><span className="task-count">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span></div>
+    <div className="table-wrap"><table><thead><tr><th>TASK</th><th>PROJECT</th><th>ASSIGNEE</th><th>PRIORITY</th><th>DUE DATE</th><th>STATUS</th><th aria-label="Actions" /></tr></thead>
+      <tbody>{loading ? <tr><td className="table-message" colSpan="7"><Loading /></td></tr> : tasks.length === 0 ? <tr><td className="table-message" colSpan="7">{empty}</td></tr> : tasks.map((task) => {
+        const overdue = task.due && task.due < `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}` && task.status !== "Done";
+        return <tr key={task.id}><td><strong className="task-title">{task.title}</strong>{task.description && <small className="task-description">{task.description}</small>}</td><td>{task.project}</td><td>{task.assignee || <span className="unassigned">Unassigned</span>}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span></td><td className={overdue ? "due-overdue" : ""}>{overdue && <span className="overdue-label">OVERDUE · </span>}{formatDate(task.due)}</td><td><select className={`status-select status-${task.status.toLowerCase().replaceAll(" ", "-")}`} aria-label={`Status for ${task.title}`} value={task.status} disabled={!canManage && !task.assigneeId} onChange={(event) => onStatus(task, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></td><td><button className="history-button" title="View task history" aria-label={`View history for ${task.title}`} onClick={() => onHistory(task)}>↗</button></td></tr>;
+      })}</tbody></table></div>
+  </section>;
+}
+
+function TaskForm({ form, setForm, projects, users, onSubmit, onCancel, saving }) {
+  return <form className="form-panel task-form-panel" onSubmit={onSubmit}><div className="form-heading"><div><h2>New task</h2><p>Give the task a clear owner and deadline.</p></div><button className="icon-button" type="button" onClick={onCancel} aria-label="Close form">×</button></div>
+    <div className="form-grid"><label className="span-two">Task name<input autoFocus maxLength="150" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="e.g. Prepare project presentation" required /></label>
+      <label>Project<select value={form.projectId} onChange={(event) => setForm({ ...form, projectId: event.target.value })} required><option value="">Choose a project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+      <label>Assign to<select value={form.assigneeId} onChange={(event) => setForm({ ...form, assigneeId: event.target.value })}><option value="">Unassigned</option>{users.filter((member) => member.role === "Team Member").map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
+      <label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option>Low</option><option>Medium</option><option>High</option></select></label>
+      <label>Due date<input type="date" value={form.due} onChange={(event) => setForm({ ...form, due: event.target.value })} /></label>
+      <label className="span-two">Description <span className="optional">Optional</span><textarea rows="3" maxLength="5000" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Add helpful context for the assignee" /></label>
+    </div>
+    {projects.length === 0 && <p className="form-hint">Create a project first before adding tasks.</p>}
+    <div className="form-actions"><button type="button" className="button button-quiet" onClick={onCancel}>Cancel</button><button className="button button-primary" disabled={saving || !projects.length}>{saving ? "Saving..." : "Create task"}</button></div>
+  </form>;
+}
+
+function ProjectForm({ form, setForm, onSubmit, onCancel, saving }) {
+  return <form className="form-panel" onSubmit={onSubmit}><div className="form-heading"><div><h2>New project</h2><p>Start with a name, then organize tasks inside.</p></div><button className="icon-button" type="button" onClick={onCancel} aria-label="Close form">×</button></div>
+    <div className="form-grid"><label className="span-two">Project name<input autoFocus maxLength="150" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Website redesign" required /></label><label>Target date<input type="date" value={form.due} onChange={(event) => setForm({ ...form, due: event.target.value })} /></label><label className="span-two">Description <span className="optional">Optional</span><textarea rows="3" maxLength="5000" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="What are you working toward?" /></label></div>
+    <div className="form-actions"><button type="button" className="button button-quiet" onClick={onCancel}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : "Create project"}</button></div>
+  </form>;
+}
+
+function UserForm({ form, setForm, onSubmit, onCancel, saving }) {
+  return <form className="form-panel" onSubmit={onSubmit}><div className="form-heading"><div><h2>Add a teammate</h2><p>Create a login and choose what they can access.</p></div><button className="icon-button" type="button" onClick={onCancel} aria-label="Close form">×</button></div>
+    <div className="form-grid"><label>Name<input autoFocus maxLength="100" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label><label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /></label><label>Temporary password<input type="password" minLength="8" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required /><small>At least 8 characters</small></label><label>Role<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>{ROLES.map((role) => <option key={role}>{role}</option>)}</select></label></div>
+    <div className="form-actions"><button type="button" className="button button-quiet" onClick={onCancel}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Creating..." : "Create account"}</button></div>
+  </form>;
+}
+
+function EmptyState({ title, detail, action }) {
+  return <div className="empty-state"><span className="empty-illustration">✳</span><h2>{title}</h2><p>{detail}</p>{action}</div>;
+}
+
+function Loading() {
+  return <div className="loading-inline"><span className="spinner" />Loading your workspace...</div>;
 }
 
 export default App;
