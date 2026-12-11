@@ -1,103 +1,99 @@
-## TaskFlow: Simple Project Task and Assignment Tracking System
+# TaskFlow
 
-**Group Members:**
+TaskFlow is a web-based project and assignment tracker for small teams. It brings projects, assigned tasks, deadlines, status updates, and progress into one place.
+
+## What it does
+
+- **Administrator:** creates accounts and manages workspace access.
+- **Project Manager:** creates projects, assigns tasks, sets priorities and due dates, and monitors progress.
+- **Team Member:** sees assigned work and updates its status.
+- **Dashboard:** summarizes work, project progress, upcoming deadlines, and overdue tasks.
+- **Task history:** records who changed a task's status and when.
+
+Task statuses are **To Do**, **In Progress**, and **Done**. Priorities are **Low**, **Medium**, and **High**. Reminders are shown inside the app; email, calendar integration, mobile apps, chat, billing, and file management are outside the current scope.
+
+## Requirements
+
+- Node.js 20.19+ or 22.12+ and npm (required by the Vite version used here)
+- MySQL 8 or newer
+
+## Setup
+
+1. Create the database and tables by running `server/database.sql` in MySQL Workbench, or from the repository root:
+
+   ```powershell
+   mysql -u root -p < server/database.sql
+   ```
+
+2. Create the backend environment file:
+
+   ```powershell
+   Copy-Item server/example.env server/.env
+   ```
+
+   Edit `server/.env` with your MySQL host, username, password, and database. Set `DB_NAME=taskflow_db`, and replace `JWT_SECRET` with a private random value of at least 32 characters. For example, from the `server` directory:
+
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+3. Install dependencies if they are not already installed:
+
+   ```powershell
+   cd server
+   npm install
+   cd ..\client
+   npm install
+   ```
+
+4. Start the backend and frontend in separate terminals:
+
+   ```powershell
+   cd server
+   npm start
+   ```
+
+   ```powershell
+   cd client
+   npm run dev
+   ```
+
+   Open the Vite URL shown in the frontend terminal (normally `http://localhost:5173`). The API runs on `http://localhost:5000` by default. Change `CLIENT_ORIGIN` and `PORT` in `server/.env` if your local URLs differ.
+
+5. On the first visit, create the initial administrator account. Once setup is complete, the administrator can create Project Manager and Team Member accounts from **Team**.
+
+To point the frontend at a different API URL, set `VITE_API_URL` in a `client/.env` file, for example `VITE_API_URL=http://localhost:5000/api`.
+
+## API
+
+All endpoints except `/`, `/api/auth/status`, `/api/auth/register`, and `/api/auth/login` require a bearer token. Role permissions are enforced by the API, not only by the interface.
+
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/` | API health check |
+| `GET` | `/api/auth/status` | Check whether first-account setup is required |
+| `POST` | `/api/auth/register` | Create the first Administrator account |
+| `POST` | `/api/auth/login` | Sign in |
+| `GET` | `/api/users` | List workspace members (Administrator / Project Manager) |
+| `POST` | `/api/users` | Create a user (Administrator) |
+| `GET` | `/api/projects` | List visible projects |
+| `POST` | `/api/projects` | Create a project (Administrator / Project Manager) |
+| `GET` | `/api/tasks` | List visible tasks; accepts `projectId`, `status`, and `search` filters |
+| `POST` | `/api/tasks` | Create and assign a task (Administrator / Project Manager) |
+| `PATCH` | `/api/tasks/:id/status` | Update a task status and record its history |
+| `GET` | `/api/tasks/:id/history` | View a task's status history |
+
+Team Members only receive their assigned tasks and can only update those tasks. Database setup and connection settings are managed through `server/database.sql` and `server/.env`.
+
+## Project team
+
+BS Information Technology – 2A
 
 - Addi, Zhanica M.
 - Alumbullo, Jesse Martine P.
 - Guarte, Alaine B.
 - Montero, Marlvince Arthur A.
+- Taradji, Fhadz Cedrick F.
 - Viadnes, Caesar Sean G.
 
-## TaskFlow
-
-TaskFlow is a web-based project and task management system built with React, Express, Node.js, and MySQL. It helps small teams organize projects, create task assignments, set priorities and deadlines, and monitor task progress through a centralized dashboard.
-
-## Requirements
-
-- Node.js and npm
-- MySQL Server 8 or newer
-- MySQL Workbench
-- Git
-
-## Setup
-
-1. Clone the repository:
-
-   ```bash
-   git clone YOUR_GITHUB_REPOSITORY_LINK
-   cd TaskFlow
-   ```
-
-2. Create the MySQL database by opening `server/database.sql` in MySQL Workbench.
-
-3. Execute the SQL script to create the required tables:
-   - `users`
-   - `projects`
-   - `tasks`
-   - `task_history`
-
-4. Create a `.env` file inside the `server` folder and configure the database connection:
-
-   ```env
-   DB_HOST=localhost
-   DB_USER=root
-   DB_PASSWORD=your_mysql_password
-   DB_NAME=taskflow_db
-   PORT=5000
-   ```
-
-   Replace `your_mysql_password` with your local MySQL password.
-
-5. Install dependencies and run each application in a separate terminal.
-
-   **Backend:**
-
-   ```bash
-   cd server
-   npm install
-   node server.js
-   ```
-
-   **Frontend:**
-
-   ```bash
-   cd client
-   npm install
-   npm run dev
-   ```
-
-   The backend runs at `http://localhost:5000`, while Vite provides the frontend address, usually `http://localhost:5173`.
-
-## Features
-
-- Create tasks with a title, project name, priority, and due date.
-- Automatically create a project when adding a task under a project name that does not yet exist.
-- View all saved tasks in the dashboard.
-- Organize tasks by project.
-- Set task priorities to Low, Medium, or High.
-- Update task statuses between To Do, In Progress, and Done.
-- View dashboard statistics, including total tasks, completed tasks, tasks in progress, and pending tasks.
-- Record task status changes in the task history table.
-- Store and retrieve task records using a MySQL database.
-
-## API
-
-- `GET /` — Check if the TaskFlow backend is running.
-- `GET /api/tasks` — Retrieve all tasks from the database.
-- `POST /api/tasks` — Create a new task and save it to the database.
-- `PATCH /api/tasks/:id/status` — Update a task's status and record the change in task history.
-
-## Database Structure
-
-The application uses a MySQL database named `taskflow_db`.
-
-- `users` — Stores user account information and roles.
-- `projects` — Stores project details.
-- `tasks` — Stores task information, priorities, deadlines, and statuses.
-- `task_history` — Records changes made to task statuses.
-
-## Development Team
-
-BS Information Technology – 2A
-
-Zamboanga Peninsula Polytechnic State University
+Adviser: John Fredrick N. Lim
