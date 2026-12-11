@@ -4,6 +4,7 @@ import "./App.css";
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
 const STATUSES = ["To Do", "In Progress", "Done"];
 const ROLES = ["Administrator", "Project Manager", "Team Member"];
+const PROJECT_STATUSES = ["Active", "Completed", "On Hold"];
 
 function readSavedUser() {
   try {
@@ -49,6 +50,7 @@ function formatDate(date) {
 
 function App() {
   const [user, setUser] = useState(readSavedUser);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [checkingSetup, setCheckingSetup] = useState(true);
   const [page, setPage] = useState("Dashboard");
@@ -63,11 +65,13 @@ function App() {
   const [priorityFilter, setPriorityFilter] = useState("All priorities");
   const [projectFilter, setProjectFilter] = useState("All projects");
   const [assigneeFilter, setAssigneeFilter] = useState("All assignees");
+  const [projectStatusFilter, setProjectStatusFilter] = useState("All project statuses");
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [showUserForm, setShowUserForm] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
   const [taskForm, setTaskForm] = useState({
     title: "",
     description: "",
@@ -80,18 +84,23 @@ function App() {
   const [userForm, setUserForm] = useState({ name: "", email: "", password: "", role: "Team Member" });
   const [resetMember, setResetMember] = useState(null);
   const [resetPassword, setResetPassword] = useState("");
+  const [showPasswordChange, setShowPasswordChange] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [passwordChangeForm, setPasswordChangeForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [saving, setSaving] = useState(false);
   const [historyTask, setHistoryTask] = useState(null);
   const [history, setHistory] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [reminderDays, setReminderDays] = useState(() => Number(localStorage.getItem("taskflow-reminder-days")) || 3);
+  const [showDismissedNotifications, setShowDismissedNotifications] = useState(false);
+  const [reminderDays, setReminderDays] = useState(() => Number(localStorage.getItem(`taskflow-reminder-days-${user?.id || "guest"}`)) || 3);
   const [dismissedNotifications, setDismissedNotifications] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("taskflow-dismissed-notifications")) || []; } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(`taskflow-dismissed-notifications-${user?.id || "guest"}`)) || []; } catch { return []; }
   });
   const [sortBy, setSortBy] = useState("priority");
 
   const canManage = user?.role === "Administrator" || user?.role === "Project Manager";
   const isAdmin = user?.role === "Administrator";
+  const visibleProjects = projects.filter((project) => projectStatusFilter === "All project statuses" || project.status === projectStatusFilter);
 
   const loadWorkspace = useCallback(async () => {
     if (!user) return;
@@ -151,6 +160,33 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  useEffect(() => {
+    if (!showAccountMenu) return undefined;
+    const closeAccountMenu = (event) => {
+      if (event.type === "keydown" && event.key === "Escape") {
+        setShowAccountMenu(false);
+      } else if (event.type === "mousedown" && !event.target.closest(".account-menu-wrap")) {
+        setShowAccountMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", closeAccountMenu);
+    document.addEventListener("keydown", closeAccountMenu);
+    return () => {
+      document.removeEventListener("mousedown", closeAccountMenu);
+      document.removeEventListener("keydown", closeAccountMenu);
+    };
+  }, [showAccountMenu]);
+
+  useEffect(() => {
+    const preferenceOwner = user?.id || "guest";
+    setReminderDays(Number(localStorage.getItem(`taskflow-reminder-days-${preferenceOwner}`)) || 3);
+    try {
+      setDismissedNotifications(JSON.parse(localStorage.getItem(`taskflow-dismissed-notifications-${preferenceOwner}`)) || []);
+    } catch {
+      setDismissedNotifications([]);
+    }
+  }, [user?.id]);
+
   const today = new Date();
   const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const assignedDeadlineTasks = tasks.filter((task) => task.status !== "Done" && task.due && task.assigneeId);
@@ -160,7 +196,10 @@ function App() {
     const daysLeft = Math.ceil((new Date(`${task.due}T00:00:00`) - new Date(`${todayString}T00:00:00`)) / 86400000);
     return daysLeft <= reminderDays;
   });
-  const notificationTasks = [...overdueTasks, ...dueSoonTasks].filter((task) => task.assigneeId && !dismissedNotifications.includes(`${task.id}:${task.due}`));
+  const notificationCandidates = [...overdueTasks, ...dueSoonTasks].filter((task) => task.assigneeId);
+  const dismissedReminderTasks = notificationCandidates.filter((task) => dismissedNotifications.includes(`${task.id}:${task.due}`));
+  const notificationTasks = notificationCandidates.filter((task) => !dismissedNotifications.includes(`${task.id}:${task.due}`));
+  const displayedNotifications = showDismissedNotifications ? notificationCandidates : notificationTasks;
   const completedTasks = tasks.filter((task) => task.status === "Done").length;
   const inProgressTasks = tasks.filter((task) => task.status === "In Progress").length;
   const todoTasks = tasks.filter((task) => task.status === "To Do").length;
@@ -190,7 +229,13 @@ function App() {
   function dismissNotification(task) {
     const nextDismissed = [...dismissedNotifications, `${task.id}:${task.due}`];
     setDismissedNotifications(nextDismissed);
-    localStorage.setItem("taskflow-dismissed-notifications", JSON.stringify(nextDismissed));
+    localStorage.setItem(`taskflow-dismissed-notifications-${user?.id || "guest"}`, JSON.stringify(nextDismissed));
+  }
+
+  function restoreNotification(task) {
+    const nextDismissed = dismissedNotifications.filter((key) => key !== `${task.id}:${task.due}`);
+    setDismissedNotifications(nextDismissed);
+    localStorage.setItem(`taskflow-dismissed-notifications-${user?.id || "guest"}`, JSON.stringify(nextDismissed));
   }
 
   function signOut() {
@@ -220,6 +265,7 @@ function App() {
       setPage("Dashboard");
       setSetupRequired(false);
       setAuthForm({ name: "", email: "", password: "" });
+      setShowAuthPassword(false);
     } catch (authError) {
       setError(authError.message);
     } finally {
@@ -241,6 +287,24 @@ function App() {
       setError(saveError.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function changeProjectStatus(project, status) {
+    const previousStatus = project.status;
+    setProjects((current) => current.map((item) => item.id === project.id ? { ...item, status } : item));
+    setError("");
+    try {
+      const updated = await request(`/projects/${project.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setProjects((current) => current.map((item) => item.id === project.id ? { ...item, status: updated.status } : item));
+      setNotice(`${project.name} marked ${status.toLowerCase()}.`);
+    } catch (statusError) {
+      setProjects((current) => current.map((item) => item.id === project.id ? { ...item, status: previousStatus } : item));
+      setError(statusError.message);
+      if (statusError.status === 401) signOut();
     }
   }
 
@@ -299,6 +363,29 @@ function App() {
       setNotice(`Password reset for ${resetMember.name}.`);
     } catch (resetError) {
       setError(resetError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitOwnPasswordChange(event) {
+    event.preventDefault();
+    if (passwordChangeForm.newPassword !== passwordChangeForm.confirmPassword) {
+      setError("The new passwords do not match.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await request("/auth/password", {
+        method: "PATCH",
+        body: JSON.stringify({ currentPassword: passwordChangeForm.currentPassword, newPassword: passwordChangeForm.newPassword }),
+      });
+      setPasswordChangeForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      setShowPasswordChange(false);
+      setNotice("Your password has been changed.");
+    } catch (passwordError) {
+      setError(passwordError.message);
     } finally {
       setSaving(false);
     }
@@ -375,7 +462,7 @@ function App() {
             </label>
             <label>
               Password
-              <input type="password" autoComplete={setupRequired || authMode === "register" ? "new-password" : "current-password"} minLength={setupRequired || authMode === "register" ? 8 : undefined} value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required />
+              <div className="password-input-wrap"><input type={showAuthPassword ? "text" : "password"} autoComplete={setupRequired || authMode === "register" ? "new-password" : "current-password"} minLength={setupRequired || authMode === "register" ? 8 : undefined} value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} required /><button className="password-visibility-toggle" type="button" aria-label={showAuthPassword ? "Hide password" : "Show password"} aria-pressed={showAuthPassword} onClick={() => setShowAuthPassword(!showAuthPassword)}>{showAuthPassword ? "Hide" : "Show"}</button></div>
               {(setupRequired || authMode === "register") && <small>Use at least 8 characters.</small>}
             </label>
             <button className="button button-primary button-wide" disabled={saving}>{saving ? "Please wait..." : setupRequired ? "Create administrator" : authMode === "register" ? "Create account" : "Sign in"}</button>
@@ -399,13 +486,14 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {mobileMenuOpen && <button className="mobile-nav-backdrop" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />}
+      <aside className={`sidebar ${mobileMenuOpen ? "mobile-open" : ""}`}>
         <div className="brand"><span className="brand-mark">T</span><span>TaskFlow</span></div>
         {navigation.map((group) => (
           <div className="nav-group" key={group.title}>
             <p className="nav-label">{group.title}</p>
             {group.items.map(([label, icon]) => (
-              <button key={label} className={`nav-item ${page === label ? "active" : ""}`} onClick={() => { setPage(label); setError(""); }}>
+              <button key={label} className={`nav-item ${page === label ? "active" : ""}`} onClick={() => { setPage(label); setError(""); setMobileMenuOpen(false); }}>
                 <span className="nav-icon">{icon}</span><span>{label}</span>
                 {label === "Deadlines" && assignedDeadlineTasks.length > 0 && <span className="nav-badge">{assignedDeadlineTasks.length}</span>}
               </button>
@@ -421,31 +509,40 @@ function App() {
           <button className="profile-button" onClick={signOut} title="Sign out">
             <span className="avatar">{user.name?.charAt(0).toUpperCase()}</span>
             <span className="profile-copy"><strong>{user.name}</strong><small>{user.role}</small></span>
-            <span className="signout-icon">↗</span>
+            <span className="signout-icon">Log out</span>
           </button>
         </div>
       </aside>
 
       <main className="main-content">
         <header className="topbar">
+          <button className="mobile-menu-button" aria-label="Open navigation menu" onClick={() => setMobileMenuOpen(true)}><span /><span /><span /></button>
           <div className="breadcrumb">Workspace <span>/</span> <strong>{page}</strong></div>
           <div className="topbar-right">
             <span className="today-label">{new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span>
             <div className="notification-wrap">
               <button className={"notification-button " + (notificationTasks.length ? "has-notifications" : "")} aria-label="Show task deadline notifications" aria-expanded={showNotifications} onClick={() => setShowNotifications(!showNotifications)}><span aria-hidden="true">&#128276;</span>{notificationTasks.length > 0 && <i>{notificationTasks.length}</i>}</button>
               {showNotifications && <section className="notification-popover">
-                <div className="notification-heading"><strong>Task reminders</strong><small>{notificationTasks.length} need attention</small></div>
-                <label className="reminder-setting">Remind me within<select aria-label="Reminder window" value={reminderDays} onChange={(event) => { const days = Number(event.target.value); setReminderDays(days); localStorage.setItem("taskflow-reminder-days", String(days)); }}><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
-                {notificationTasks.slice(0, 6).map((task) => <div key={task.id} className="notification-item"><button className="notification-item-main" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}><span className={"reminder-dot " + (task.due < todayString ? "is-overdue" : "")} /><span><strong>{task.title}</strong><small>{task.due < todayString ? "Overdue" : "Due soon"} / {formatDate(task.due)}</small></span></button><button className="notification-dismiss" aria-label={"Dismiss reminder for " + task.title} onClick={() => dismissNotification(task)}>&times;</button></div>)}
-                {notificationTasks.length === 0 && <p className="notification-empty">No active reminders. You are all caught up.</p>}
+                <div className="notification-heading"><strong>Task reminders</strong><small>{notificationTasks.length} active</small></div>
+                <label className="reminder-setting">Remind me within<select aria-label="Reminder window" value={reminderDays} onChange={(event) => { const days = Number(event.target.value); setReminderDays(days); localStorage.setItem("taskflow-reminder-days-" + (user?.id || "guest"), String(days)); }}><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
+                {displayedNotifications.slice(0, 6).map((task) => {
+                  const reminderKey = task.id + ":" + task.due;
+                  const isDismissed = dismissedNotifications.includes(reminderKey);
+                  return <div key={task.id} className="notification-item"><button className="notification-item-main" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}><span className={"reminder-dot " + (task.due < todayString ? "is-overdue" : "")} /><span><strong>{task.title}</strong><small>{task.due < todayString ? "Overdue" : "Due soon"} / {formatDate(task.due)}</small></span></button><button className={"notification-dismiss " + (isDismissed ? "is-dismissed" : "")} aria-label={(isDismissed ? "Restore reminder for " : "Dismiss reminder for ") + task.title} title={isDismissed ? "Restore reminder" : "Dismiss reminder"} onClick={() => isDismissed ? restoreNotification(task) : dismissNotification(task)}>{isDismissed ? "Restore" : String.fromCharCode(215)}</button></div>;
+                })}
+                {displayedNotifications.length === 0 && <p className="notification-empty">No active reminders. You are all caught up.</p>}
+                {dismissedReminderTasks.length > 0 && <button className="notification-footer notification-toggle" onClick={() => setShowDismissedNotifications(!showDismissedNotifications)}>{showDismissedNotifications ? "Hide dismissed" : "Show dismissed (" + dismissedReminderTasks.length + ")"}</button>}
                 <button className="notification-footer" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}>View deadlines</button>
               </section>}
             </div>
-            <span className="top-avatar">{user.name?.charAt(0).toUpperCase()}</span>
+            <div className="account-menu-wrap">
+              <button className="top-avatar account-menu-button" aria-label="Open account menu" title="Account menu" aria-expanded={showAccountMenu} onClick={() => setShowAccountMenu(!showAccountMenu)}>{user.name?.charAt(0).toUpperCase()}</button>
+              {showAccountMenu && <div className="account-menu-popover"><strong>{user.name}</strong><small>{user.email}</small><button onClick={() => { setShowAccountMenu(false); setShowPasswordChange(true); setPasswordChangeForm({ currentPassword: "", newPassword: "", confirmPassword: "" }); setError(""); }}>Change password</button><button className="account-logout-button" onClick={() => { setShowAccountMenu(false); signOut(); }}>Log out</button></div>}
+            </div>
           </div>
         </header>
 
-        <div className="page-content">
+        <div className="page-content" key={page}>
           {error && <div className="alert alert-error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={() => setError("")}>×</button></div>}
           {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
@@ -499,7 +596,10 @@ function App() {
               <div className="page-heading"><div><span className="eyebrow">PLAN AND ORGANIZE</span><h1>Projects</h1><p>Keep related tasks together and see how work is progressing.</p></div>
                 {canManage && <button className="button button-primary" onClick={() => { setShowProjectForm(!showProjectForm); setError(""); }}>＋ New project</button>}</div>
               {showProjectForm && <ProjectForm form={projectForm} setForm={setProjectForm} onSubmit={submitProject} onCancel={() => setShowProjectForm(false)} saving={saving} />}
-              {loading ? <Loading /> : projects.length ? <div className="project-grid">{projects.map((project, index) => <ProjectCard key={project.id} project={project} index={index} onClick={() => { setPage("All Tasks"); setSearch(project.name); }} />)}</div> : <EmptyState title="Your project space is ready" detail={canManage ? "Create your first project, then add tasks and invite your team." : "Your assigned projects will show up here."} action={canManage && <button className="button button-primary" onClick={() => setShowProjectForm(true)}>Create a project</button>} />}
+              {loading ? <Loading /> : projects.length ? <>
+                <div className="project-status-toolbar"><span>Show projects</span><select aria-label="Filter projects by status" value={projectStatusFilter} onChange={(event) => setProjectStatusFilter(event.target.value)}><option>All project statuses</option>{PROJECT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select><small>{visibleProjects.length} {visibleProjects.length === 1 ? "project" : "projects"}</small></div>
+                {visibleProjects.length ? <div className="project-grid">{visibleProjects.map((project, index) => <ProjectCard key={project.id} project={project} index={index} canManage={canManage} onStatus={changeProjectStatus} onClick={() => { setPage("All Tasks"); setSearch(project.name); }} />)}</div> : <EmptyState title="No projects in this view" detail="Try another project status filter." />}
+              </> : <EmptyState title="Your project space is ready" detail={canManage ? "Create your first project, then add tasks and invite your team." : "Your assigned projects will show up here."} action={canManage && <button className="button button-primary" onClick={() => setShowProjectForm(true)}>Create a project</button>} />}
             </>
           )}
 
@@ -535,6 +635,17 @@ function App() {
         </div>
       </main>
 
+      {showPasswordChange && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setShowPasswordChange(false); }}>
+        <form className="history-modal reset-modal" onSubmit={submitOwnPasswordChange}>
+          <button className="modal-close" type="button" aria-label="Close password change" onClick={() => setShowPasswordChange(false)}>×</button>
+          <span className="eyebrow">ACCOUNT SECURITY</span><h2>Change your password</h2><p className="muted">Choose a new password for your TaskFlow account.</p>
+          {error && <p className="alert alert-error" role="alert">{error}</p>}
+          <label className="reset-password-label">Current password<input type="password" autoComplete="current-password" required value={passwordChangeForm.currentPassword} onChange={(event) => setPasswordChangeForm({ ...passwordChangeForm, currentPassword: event.target.value })} /></label>
+          <label className="reset-password-label">New password<input type="password" autoComplete="new-password" minLength="8" required value={passwordChangeForm.newPassword} onChange={(event) => setPasswordChangeForm({ ...passwordChangeForm, newPassword: event.target.value })} /><small>At least 8 characters</small></label>
+          <label className="reset-password-label">Confirm new password<input type="password" autoComplete="new-password" minLength="8" required value={passwordChangeForm.confirmPassword} onChange={(event) => setPasswordChangeForm({ ...passwordChangeForm, confirmPassword: event.target.value })} /></label>
+          <div className="form-actions"><button className="button button-quiet" type="button" onClick={() => setShowPasswordChange(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : "Update password"}</button></div>
+        </form>
+      </div>}
       {resetMember && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setResetMember(null); }}>
         <form className="history-modal reset-modal" onSubmit={submitPasswordReset}>
           <button className="modal-close" type="button" aria-label="Close password reset" onClick={() => setResetMember(null)}>×</button>
@@ -548,7 +659,7 @@ function App() {
         <section className="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title">
           <button className="modal-close" aria-label="Close task history" onClick={() => setHistoryTask(null)}>×</button>
           <span className="eyebrow">TASK ACTIVITY</span><h2 id="history-title">{historyTask.title}</h2><p className="muted">{historyTask.project}</p>
-          <div className="history-list">{history.length ? history.map((entry) => <div className="history-entry" key={entry.id}><span className="history-marker" /><div><strong>{entry.oldStatus} <span>→</span> {entry.newStatus}</strong><small>{entry.changedBy || "A teammate"} · {new Date(entry.changedAt).toLocaleString()}</small></div></div>) : <p className="empty-history">No status changes recorded yet.</p>}</div>
+          <div className="history-list">{history.length ? history.map((entry) => <div className="history-entry" key={entry.id}><span className="history-marker" /><div><strong>{entry.oldStatus} <span>→</span> {entry.newStatus}</strong><small>{entry.changedBy || "A teammate"} · {new Date(entry.changedAt).toLocaleString()}</small></div></div>) : <p className="empty-history">{historyTask.status === "Done" ? "This task was completed before activity tracking; its completion event was not recorded." : "No status changes recorded yet."}</p>}</div>
         </section>
       </div>}
     </div>
@@ -564,19 +675,23 @@ function ProjectRow({ project, index }) {
   return <div className="project-row"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><div className="project-row-main"><div className="project-row-title"><strong>{project.name}</strong><span>{percentage}%</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><small>{project.taskCount} {project.taskCount === 1 ? "task" : "tasks"}{project.due ? ` · Due ${formatDate(project.due)}` : ""}</small></div></div>;
 }
 
-function ProjectCard({ project, index, onClick }) {
+function ProjectCard({ project, index, onClick, canManage, onStatus }) {
   const total = Number(project.taskCount || 0);
   const done = Number(project.completedCount || 0);
   const percentage = total ? Math.round((done / total) * 100) : 0;
-  return <button className="project-card" onClick={onClick}><div className="project-card-top"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><span className="project-status"><i />{project.status}</span></div><h2>{project.name}</h2><p>{project.description || "A shared space for this project’s tasks and progress."}</p><div className="project-card-meta"><span>{total} {total === 1 ? "task" : "tasks"}</span><span>{project.due ? `Due ${formatDate(project.due)}` : "No deadline"}</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><div className="project-card-foot"><span>{done} completed</span><strong>{percentage}%</strong></div></button>;
+  return <article className={"project-card project-status-" + project.status.toLowerCase().replaceAll(" ", "-")}>
+    <div className="project-card-top"><span className={"project-mark mark-" + (index % 4)}>{project.name.charAt(0).toUpperCase()}</span>{canManage ? <select className="project-status-select" aria-label={"Status for " + project.name} value={project.status} onChange={(event) => onStatus(project, event.target.value)}>{PROJECT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select> : <span className="project-status"><i />{project.status}</span>}</div>
+    <button className="project-card-open" onClick={onClick}><h2>{project.name}</h2><p>{project.description || "A shared space for this project's tasks and progress."}</p><div className="project-card-meta"><span>{total} {total === 1 ? "task" : "tasks"}</span><span>{project.due ? "Due " + formatDate(project.due) : "No deadline"}</span></div><div className="progress-track"><span style={{ width: percentage + "%" }} /></div><div className="project-card-foot"><span>{done} completed</span><strong>{percentage}%</strong></div></button>
+  </article>;
 }
+
 
 function TaskTable({ tasks, canManage, loading, onStatus, onHistory, showCompleted = false, title, detail, empty }) {
   return <section className="panel task-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{detail}</p></div><span className="task-count">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span></div>
     <div className="table-wrap"><table><thead><tr><th>TASK</th><th>PROJECT</th><th>ASSIGNEE</th><th>PRIORITY</th><th>DUE DATE</th><th>STATUS</th><th aria-label="Actions" /></tr></thead>
       <tbody>{loading ? <tr><td className="table-message" colSpan="7"><Loading /></td></tr> : tasks.length === 0 ? <tr><td className="table-message" colSpan="7">{empty}</td></tr> : tasks.map((task) => {
         const overdue = task.due && task.due < `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}` && task.status !== "Done";
-        return <tr key={task.id}><td><strong className="task-title">{task.title}</strong>{task.description && <small className="task-description">{task.description}</small>}{showCompleted && <small className="task-completed-meta">{task.completedAt ? `Completed ${new Date(task.completedAt.replace(" ", "T")).toLocaleString()} by ${task.completedBy || "a teammate"}` : "Completion details unavailable"}</small>}</td><td>{task.project}</td><td>{task.assignee || <span className="unassigned">Unassigned</span>}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span></td><td className={overdue ? "due-overdue" : ""}>{overdue && <span className="overdue-label">OVERDUE · </span>}{formatDate(task.due)}</td><td><select className={`status-select status-${task.status.toLowerCase().replaceAll(" ", "-")}`} aria-label={`Status for ${task.title}`} value={task.status} disabled={!canManage && !task.assigneeId} onChange={(event) => onStatus(task, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></td><td><button className="history-button" title="View task history" aria-label={`View history for ${task.title}`} onClick={() => onHistory(task)}>↗</button></td></tr>;
+        return <tr key={task.id}><td><strong className="task-title">{task.title}</strong>{task.description && <small className="task-description">{task.description}</small>}{showCompleted && <small className="task-completed-meta">{task.completedAt ? `Completed ${new Date(task.completedAt.replace(" ", "T")).toLocaleString()} by ${task.completedBy || "a teammate"}` : "Completed before activity tracking; completion details were not recorded."}</small>}</td><td>{task.project}</td><td>{task.assignee || <span className="unassigned">Unassigned</span>}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span></td><td className={overdue ? "due-overdue" : ""}>{overdue && <span className="overdue-label">OVERDUE · </span>}{formatDate(task.due)}</td><td><select className={`status-select status-${task.status.toLowerCase().replaceAll(" ", "-")}`} aria-label={`Status for ${task.title}`} value={task.status} disabled={!canManage && !task.assigneeId} onChange={(event) => onStatus(task, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></td><td><button className="history-button" title="View task history" aria-label={`View history for ${task.title}`} onClick={() => onHistory(task)}>↗</button></td></tr>;
       })}</tbody></table></div>
   </section>;
 }

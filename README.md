@@ -66,6 +66,8 @@ Task statuses are **To Do**, **In Progress**, and **Done**. Priorities are **Low
 
 An Administrator can reset a teammate’s password from **Team → Reset password**. The new password must be at least 8 characters; share it with the account owner through a trusted channel.
 
+Signed-in users can change their own password from the profile button in the top bar. Administrators and Project Managers can update project status and filter the Projects page by Active, Completed, or On Hold.
+
 If no Administrator can sign in, run the local recovery command from the `server` directory. It promotes the selected existing account to Administrator and prints a generated temporary password once:
 
 ```powershell
@@ -86,11 +88,13 @@ All endpoints except `/`, `/api/auth/status`, `/api/auth/register`, and `/api/au
 | `GET` | `/api/auth/status` | Check whether first-account setup is required |
 | `POST` | `/api/auth/register` | Create the first Administrator account |
 | `POST` | `/api/auth/login` | Sign in |
+| `PATCH` | `/api/auth/password` | Change the signed-in user's password |
 | `GET` | `/api/users` | List workspace members (Administrator / Project Manager) |
 | `POST` | `/api/users` | Create a user (Administrator) |
 | `PATCH` | `/api/users/:id/password` | Reset a user password (Administrator) |
 | `GET` | `/api/projects` | List visible projects |
 | `POST` | `/api/projects` | Create a project (Administrator / Project Manager) |
+| `PATCH` | `/api/projects/:id/status` | Set project status to Active, Completed, or On Hold (Administrator / Project Manager) |
 | `GET` | `/api/tasks` | List visible tasks; accepts `projectId`, `status`, and `search` filters |
 | `POST` | `/api/tasks` | Create and assign a task (Administrator / Project Manager) |
 | `PATCH` | `/api/tasks/:id/status` | Update a task status and record its history |

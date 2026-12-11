@@ -13,6 +13,7 @@ const app = express();
 const roles = ["Administrator", "Project Manager", "Team Member"];
 const statuses = ["To Do", "In Progress", "Done"];
 const priorities = ["Low", "Medium", "High"];
+const projectStatuses = ["Active", "Completed", "On Hold"];
 
 app.use(cors({
     origin: process.env.CLIENT_ORIGIN || "http://localhost:5173"
@@ -147,6 +148,23 @@ app.post("/api/auth/login", async (req, res, next) => {
     }
 });
 
+app.patch("/api/auth/password", requireAuth, async (req, res, next) => {
+    try {
+        const currentPassword = String(req.body.currentPassword || "");
+        const newPassword = String(req.body.newPassword || "");
+        if (newPassword.length < 8) fail(400, "The new password must have at least 8 characters.");
+        const [users] = await db.query("SELECT password FROM users WHERE user_id = ?", [req.user.id]);
+        if (!users.length || !(await bcrypt.compare(currentPassword, users[0].password))) {
+            fail(401, "The current password is incorrect.");
+        }
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+        await db.query("UPDATE users SET password = ? WHERE user_id = ?", [passwordHash, req.user.id]);
+        res.json({ message: "Password changed successfully." });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.get("/api/users", requireAuth, allowRoles("Administrator", "Project Manager"), async (req, res, next) => {
     try {
         const [users] = await db.query(
@@ -249,6 +267,22 @@ app.post("/api/projects", requireAuth, allowRoles("Administrator", "Project Mana
             taskCount: 0,
             completedCount: 0
         });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.patch("/api/projects/:id/status", requireAuth, allowRoles("Administrator", "Project Manager"), async (req, res, next) => {
+    try {
+        const projectId = req.params.id;
+        const { status } = req.body;
+        if (!validId(projectId) || !projectStatuses.includes(status)) {
+            fail(400, "Provide a valid project and status.");
+        }
+        const [projects] = await db.query("SELECT project_id FROM projects WHERE project_id = ?", [projectId]);
+        if (!projects.length) fail(404, "Project not found.");
+        await db.query("UPDATE projects SET status = ? WHERE project_id = ?", [status, projectId]);
+        res.json({ id: Number(projectId), status });
     } catch (error) {
         next(error);
     }
