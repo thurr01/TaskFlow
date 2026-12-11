@@ -54,6 +54,36 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .breadcrumb span { padding: 0 7px; color: #c3c6cd; }
 .breadcrumb strong { color: #484d59; font-weight: 600; }
 .topbar-right { display: flex; align-items: center; gap: 14px; }
+.notification-wrap { position: relative; }
+.notification-button { position: relative; display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #ecebf3; border-radius: 10px; background: #fff; color: #77718f; font-size: 17px; transition: .18s ease; }
+.notification-button:hover, .notification-button.has-notifications { border-color: #d9d4fb; background: #f7f6ff; color: var(--purple); }
+.notification-button i { position: absolute; top: -6px; right: -6px; min-width: 17px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; background: #e36a63; color: #fff; font-size: 8px; font-style: normal; text-align: center; }
+.notification-popover { position: absolute; z-index: 8; top: 44px; right: -42px; width: min(320px, calc(100vw - 90px)); overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: white; box-shadow: 0 14px 40px #28243c20; animation: pop-in .16s ease-out; }
+.notification-heading { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid #f0f1f3; }
+.notification-heading strong { color: #454a54; font-size: 11px; }
+.notification-heading small, .notification-item small { color: #9a9faa; font-size: 9px; }
+.notification-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 11px 15px; border: 0; border-bottom: 1px solid #f4f4f6; background: white; text-align: left; }
+.notification-item:hover { background: #faf9ff; }
+.notification-item > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.notification-item strong { overflow: hidden; color: #4b505b; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.notification-empty { padding: 15px; color: #969ba5; font-size: 10px; }
+.notification-footer { width: 100%; padding: 11px; border: 0; background: #faf9ff; color: var(--purple); font-size: 10px; font-weight: 700; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+.notification-wrap { position: relative; }
+.notification-button { position: relative; display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #ecebf3; border-radius: 10px; background: #fff; color: #77718f; font-size: 20px; transition: .18s ease; }
+.notification-button:hover, .notification-button.has-notifications { border-color: #d9d4fb; background: #f7f6ff; color: var(--purple); }
+.notification-button i { position: absolute; top: -6px; right: -6px; min-width: 17px; padding: 2px 4px; border: 2px solid white; border-radius: 12px; background: #e36a63; color: #fff; font-size: 8px; font-style: normal; text-align: center; }
+.notification-popover { position: absolute; z-index: 8; top: 44px; right: -42px; width: min(320px, calc(100vw - 90px)); overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: white; box-shadow: 0 14px 40px #28243c20; animation: pop-in .16s ease-out; }
+.notification-heading { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid #f0f1f3; }
+.notification-heading strong { color: #454a54; font-size: 11px; }
+.notification-heading small, .notification-item small { color: #9a9faa; font-size: 9px; }
+.notification-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 11px 15px; border: 0; border-bottom: 1px solid #f4f4f6; background: white; text-align: left; }
+.notification-item:hover { background: #faf9ff; }
+.notification-item > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.notification-item strong { overflow: hidden; color: #4b505b; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.notification-empty { padding: 15px; color: #969ba5; font-size: 10px; }
+.notification-footer { width: 100%; padding: 11px; border: 0; background: #faf9ff; color: var(--purple); font-size: 10px; font-weight: 700; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 .today-label { color: #858b96; font-size: 11px; }
 .top-avatar { width: 32px; height: 32px; font-size: 12px; }
 .page-content { max-width: 1450px; margin: 0 auto; padding: 37px clamp(22px, 4vw, 58px) 25px; }
