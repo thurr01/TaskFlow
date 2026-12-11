@@ -397,6 +397,13 @@ app.use((error, req, res, next) => {
 });
 
 const PORT = Number(process.env.PORT || 5000);
-app.listen(PORT, () => {
-    console.log(`TaskFlow API running on http://localhost:${PORT}`);
-});
+db.initialize()
+    .then(() => {
+        app.listen(PORT, () => {
+            console.log(`TaskFlow API running on http://localhost:${PORT}`);
+        });
+    })
+    .catch((error) => {
+        console.error("TaskFlow could not initialize its database:", error);
+        process.exitCode = 1;
+    });
