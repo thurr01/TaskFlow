@@ -60,6 +60,9 @@ function App() {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [priorityFilter, setPriorityFilter] = useState("All priorities");
+  const [projectFilter, setProjectFilter] = useState("All projects");
+  const [assigneeFilter, setAssigneeFilter] = useState("All assignees");
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [showUserForm, setShowUserForm] = useState(false);
@@ -75,10 +78,16 @@ function App() {
   });
   const [projectForm, setProjectForm] = useState({ name: "", description: "", due: "" });
   const [userForm, setUserForm] = useState({ name: "", email: "", password: "", role: "Team Member" });
+  const [resetMember, setResetMember] = useState(null);
+  const [resetPassword, setResetPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [historyTask, setHistoryTask] = useState(null);
   const [history, setHistory] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [reminderDays, setReminderDays] = useState(() => Number(localStorage.getItem("taskflow-reminder-days")) || 3);
+  const [dismissedNotifications, setDismissedNotifications] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("taskflow-dismissed-notifications")) || []; } catch { return []; }
+  });
   const [sortBy, setSortBy] = useState("priority");
 
   const canManage = user?.role === "Administrator" || user?.role === "Project Manager";
@@ -144,30 +153,45 @@ function App() {
 
   const today = new Date();
   const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const assignedDeadlineTasks = tasks.filter((task) => task.status !== "Done" && task.due && task.assigneeId);
   const overdueTasks = tasks.filter((task) => task.status !== "Done" && task.due && task.due < todayString);
   const dueSoonTasks = tasks.filter((task) => {
     if (!task.due || task.status === "Done" || task.due < todayString) return false;
     const daysLeft = Math.ceil((new Date(`${task.due}T00:00:00`) - new Date(`${todayString}T00:00:00`)) / 86400000);
-    return daysLeft <= 3;
+    return daysLeft <= reminderDays;
   });
+  const notificationTasks = [...overdueTasks, ...dueSoonTasks].filter((task) => task.assigneeId && !dismissedNotifications.includes(`${task.id}:${task.due}`));
   const completedTasks = tasks.filter((task) => task.status === "Done").length;
   const inProgressTasks = tasks.filter((task) => task.status === "In Progress").length;
   const todoTasks = tasks.filter((task) => task.status === "To Do").length;
   const completionRate = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : 0;
+  const dashboardMembers = users.length
+    ? users.slice(0, 4)
+    : Array.from(new Map(tasks.filter((task) => task.assigneeId).map((task) => [String(task.assigneeId), { id: task.assigneeId, name: task.assignee, role: "Assigned" }])).values()).slice(0, 4);
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     const matchesStatus = statusFilter === "All statuses" || task.status === statusFilter;
+    const matchesPriority = priorityFilter === "All priorities" || task.priority === priorityFilter;
+    const matchesProject = projectFilter === "All projects" || String(task.projectId) === projectFilter;
+    const matchesAssignee = assigneeFilter === "All assignees" || String(task.assigneeId || "Unassigned") === assigneeFilter;
     const query = search.trim().toLowerCase();
     const matchesSearch = !query || [task.title, task.project, task.assignee]
       .some((value) => value?.toLowerCase().includes(query));
     const matchesDeadlines = page !== "Deadlines" || (task.status !== "Done" && task.due);
-    return matchesStatus && matchesSearch && matchesDeadlines;
+    return matchesStatus && matchesPriority && matchesProject && matchesAssignee && matchesSearch && matchesDeadlines;
   }).sort((a, b) => {
     const rank = { High: 0, Medium: 1, Low: 2 };
+    if (page === "Completed History") return (b.completedAt || "").localeCompare(a.completedAt || "");
     return sortBy === "priority"
       ? rank[a.priority] - rank[b.priority] || (a.due || "9999").localeCompare(b.due || "9999")
       : (a.due || "9999").localeCompare(b.due || "9999") || rank[a.priority] - rank[b.priority];
-  }), [tasks, statusFilter, search, page, sortBy]);
+  }), [tasks, statusFilter, priorityFilter, projectFilter, assigneeFilter, search, page, sortBy]);
+
+  function dismissNotification(task) {
+    const nextDismissed = [...dismissedNotifications, `${task.id}:${task.due}`];
+    setDismissedNotifications(nextDismissed);
+    localStorage.setItem("taskflow-dismissed-notifications", JSON.stringify(nextDismissed));
+  }
 
   function signOut() {
     localStorage.removeItem("taskflow-token");
@@ -261,14 +285,36 @@ function App() {
     }
   }
 
+  async function submitPasswordReset(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await request(`/users/${resetMember.id}/password`, {
+        method: "PATCH",
+        body: JSON.stringify({ password: resetPassword }),
+      });
+      setResetMember(null);
+      setResetPassword("");
+      setNotice(`Password reset for ${resetMember.name}.`);
+    } catch (resetError) {
+      setError(resetError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function changeStatus(task, status) {
     const previous = task.status;
     setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status } : item));
     try {
-      await request(`/tasks/${task.id}/status`, {
+      const updated = await request(`/tasks/${task.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
+      setTasks((current) => current.map((item) => item.id === task.id
+        ? { ...item, status: updated.status, completedAt: updated.completedAt, completedBy: updated.completedBy }
+        : item));
       setNotice("Task status updated.");
     } catch (updateError) {
       setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status: previous } : item));
@@ -361,7 +407,7 @@ function App() {
             {group.items.map(([label, icon]) => (
               <button key={label} className={`nav-item ${page === label ? "active" : ""}`} onClick={() => { setPage(label); setError(""); }}>
                 <span className="nav-icon">{icon}</span><span>{label}</span>
-                {label === "Deadlines" && overdueTasks.length > 0 && <span className="nav-badge">{overdueTasks.length}</span>}
+                {label === "Deadlines" && assignedDeadlineTasks.length > 0 && <span className="nav-badge">{assignedDeadlineTasks.length}</span>}
               </button>
             ))}
           </div>
@@ -385,7 +431,16 @@ function App() {
           <div className="breadcrumb">Workspace <span>/</span> <strong>{page}</strong></div>
           <div className="topbar-right">
             <span className="today-label">{new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span>
-            <div className="notification-wrap"><button className={`notification-button ${overdueTasks.length + dueSoonTasks.length ? "has-notifications" : ""}`} aria-label="Show task deadline notifications" aria-expanded={showNotifications} onClick={() => setShowNotifications(!showNotifications)}><span>◉</span>{overdueTasks.length + dueSoonTasks.length > 0 && <i>{overdueTasks.length + dueSoonTasks.length}</i>}</button>{showNotifications && <section className="notification-popover"><div className="notification-heading"><strong>Task reminders</strong><small>{overdueTasks.length + dueSoonTasks.length} need attention</small></div>{[...overdueTasks, ...dueSoonTasks].slice(0, 6).map((task) => <button key={task.id} className="notification-item" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}><span className={`reminder-dot ${task.due < todayString ? "is-overdue" : ""}`} /><span><strong>{task.title}</strong><small>{task.due < todayString ? "Overdue" : "Due soon"} / {formatDate(task.due)}</small></span></button>)}{overdueTasks.length + dueSoonTasks.length === 0 && <p className="notification-empty">No upcoming deadlines. You’re all caught up.</p>}<button className="notification-footer" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}>View deadlines</button></section>}</div>
+            <div className="notification-wrap">
+              <button className={"notification-button " + (notificationTasks.length ? "has-notifications" : "")} aria-label="Show task deadline notifications" aria-expanded={showNotifications} onClick={() => setShowNotifications(!showNotifications)}><span aria-hidden="true">&#128276;</span>{notificationTasks.length > 0 && <i>{notificationTasks.length}</i>}</button>
+              {showNotifications && <section className="notification-popover">
+                <div className="notification-heading"><strong>Task reminders</strong><small>{notificationTasks.length} need attention</small></div>
+                <label className="reminder-setting">Remind me within<select aria-label="Reminder window" value={reminderDays} onChange={(event) => { const days = Number(event.target.value); setReminderDays(days); localStorage.setItem("taskflow-reminder-days", String(days)); }}><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
+                {notificationTasks.slice(0, 6).map((task) => <div key={task.id} className="notification-item"><button className="notification-item-main" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}><span className={"reminder-dot " + (task.due < todayString ? "is-overdue" : "")} /><span><strong>{task.title}</strong><small>{task.due < todayString ? "Overdue" : "Due soon"} / {formatDate(task.due)}</small></span></button><button className="notification-dismiss" aria-label={"Dismiss reminder for " + task.title} onClick={() => dismissNotification(task)}>&times;</button></div>)}
+                {notificationTasks.length === 0 && <p className="notification-empty">No active reminders. You are all caught up.</p>}
+                <button className="notification-footer" onClick={() => { setPage("Deadlines"); setShowNotifications(false); }}>View deadlines</button>
+              </section>}
+            </div>
             <span className="top-avatar">{user.name?.charAt(0).toUpperCase()}</span>
           </div>
         </header>
@@ -397,7 +452,7 @@ function App() {
           {page === "Dashboard" && (
             <>
               <div className="page-heading">
-                <div><span className="eyebrow">YOUR TEAM AT A GLANCE</span><h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, {user.name.split(" ")[0]} <span className="wave">✦</span></h1>
+                <div><span className="eyebrow">YOUR TEAM AT A GLANCE</span><h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}, <span className="greeting-name">{user.name.split(" ")[0]}</span> <span className="wave">✦</span></h1>
                   <p>Here’s what’s happening across your projects today.</p></div>
                 {canManage && <button className="button button-primary" onClick={() => { setShowTaskForm(!showTaskForm); setError(""); }}>＋ New task</button>}
               </div>
@@ -406,7 +461,7 @@ function App() {
                 <StatCard label="Total tasks" value={tasks.length} hint="Across your workspace" color="blue" icon="▤" />
                 <StatCard label="Completed" value={completedTasks} hint={`${completionRate}% of all tasks`} color="green" icon="✓" />
                 <StatCard label="In progress" value={inProgressTasks} hint="Work underway" color="orange" icon="↗" />
-                <StatCard label="To do" value={todoTasks} hint="Ready to get started" color="violet" icon="◷" />
+                <StatCard label="Overdue" value={overdueTasks.length} hint={overdueTasks.length ? "Needs attention" : "All caught up!"} color="rose" icon="!" />
               </section>
               <div className="dashboard-grid">
                 <section className="panel project-panel">
@@ -417,12 +472,22 @@ function App() {
                 <section className="panel reminders-panel">
                   <div className="panel-heading"><div><h2>Coming up</h2><p>Deadlines to keep in view</p></div><span className="panel-icon">◷</span></div>
                   {overdueTasks.length + dueSoonTasks.length === 0
-                    ? <div className="all-clear"><span>✓</span><strong>All clear</strong><p>No overdue tasks or deadlines in the next 3 days.</p></div>
+                    ? <div className="all-clear"><span>✓</span><strong>All clear</strong><p>No overdue tasks or deadlines in the next {reminderDays} days.</p></div>
                     : <div className="reminder-list">{[...overdueTasks, ...dueSoonTasks].slice(0, 4).map((task) => <button className="reminder-item" key={task.id} onClick={() => { setPage("Deadlines"); }}>
                       <span className={`reminder-dot ${task.due < todayString ? "is-overdue" : ""}`} />
                       <span className="reminder-copy"><strong>{task.title}</strong><small>{task.project} · {task.due < todayString ? "Overdue" : "Due soon"}</small></span>
                       <time>{formatDate(task.due)}</time>
                     </button>)}</div>}
+                </section>
+              </div>
+              <div className="insight-grid">
+                <section className="panel team-preview-panel">
+                  <div className="panel-heading"><div><h2>Team members</h2><p>{users.length || dashboardMembers.length} people in this workspace</p></div>{isAdmin && <button className="text-button" onClick={() => setPage("Team")}>View team <span>→</span></button>}</div>
+                  {dashboardMembers.length ? <div className="member-strip">{dashboardMembers.map((member, index) => <div className="member-chip" key={member.id}><span className={`member-avatar member-avatar-${index % 4}`}>{member.name?.charAt(0).toUpperCase()}</span><strong>{member.name}</strong><small>{member.role}</small></div>)}{isAdmin && <button className="invite-chip" onClick={() => { setPage("Team"); setShowUserForm(true); }} aria-label="Invite a teammate"><span>+</span><small>Invite</small></button>}</div> : <p className="insight-empty">Assign a task to bring your team into view.</p>}
+                </section>
+                <section className="panel progress-panel">
+                  <div className="panel-heading"><div><h2>Task progress</h2><p>A snapshot of work across the workspace</p></div><span className="progress-period">Overall</span></div>
+                  <div className="progress-content"><div className="progress-donut" style={{ "--completion": `${completionRate}%` }}><strong>{completionRate}%</strong></div><div className="progress-breakdown"><div className="status-progress-bar"><span className="segment-done" style={{ width: `${tasks.length ? completedTasks / tasks.length * 100 : 0}%` }} /><span className="segment-progress" style={{ width: `${tasks.length ? inProgressTasks / tasks.length * 100 : 0}%` }} /><span className="segment-todo" style={{ width: `${tasks.length ? todoTasks / tasks.length * 100 : 0}%` }} /></div><div className="progress-legend"><span><i className="legend-done" />{completedTasks} completed</span><span><i className="legend-progress" />{inProgressTasks} in progress</span><span><i className="legend-todo" />{todoTasks} to do</span></div></div></div>
                 </section>
               </div>
               <TaskTable tasks={[...tasks].sort((a, b) => ({ High: 0, Medium: 1, Low: 2 }[a.priority] - ({ High: 0, Medium: 1, Low: 2 }[b.priority]))).slice(0, 5)} canManage={canManage} loading={loading} onStatus={changeStatus} onHistory={openHistory} title="Tasks to keep in view" detail="High priority work first" empty="Create or assign a task to get started." />
@@ -438,15 +503,21 @@ function App() {
             </>
           )}
 
-          {(page === "All Tasks" || page === "My Tasks" || page === "Deadlines") && (
+          {(page === "All Tasks" || page === "My Tasks" || page === "Deadlines" || page === "Completed History") && (
             <>
               <div className="page-heading"><div><span className="eyebrow">{page === "Deadlines" ? "STAY AHEAD" : page === "Completed History" ? "WORK YOU’VE FINISHED" : "MAKE IT HAPPEN"}</span><h1>{page}</h1><p>{page === "Deadlines" ? "See what’s due soon and what needs attention." : page === "Completed History" ? "A record of completed tasks and their activity." : "Every assignment, in one clear view."}</p></div>
                 {canManage && <button className="button button-primary" onClick={() => { setShowTaskForm(!showTaskForm); setError(""); }}>＋ New task</button>}</div>
               {showTaskForm && <TaskForm form={taskForm} setForm={setTaskForm} projects={projects} users={users} onSubmit={submitTask} onCancel={() => setShowTaskForm(false)} saving={saving} />}
-              {page === "Deadlines" && <div className="deadline-summary"><span><i className="deadline-dot overdue-dot" />{overdueTasks.length} overdue</span><span><i className="deadline-dot soon-dot" />{dueSoonTasks.length} due in 3 days</span></div>}
-              {page !== "Completed History" && <div className="task-toolbar"><label className="search-field"><span>⌕</span><input aria-label="Search tasks" placeholder="Search tasks, projects, people..." value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-                <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All statuses</option>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select><select aria-label="Sort tasks" value={sortBy} onChange={(event) => setSortBy(event.target.value)}><option value="priority">Priority: high to low</option><option value="due">Due date: soonest</option></select></div>}
-              <TaskTable tasks={page === "Completed History" ? visibleTasks.filter((task) => task.status === "Done") : visibleTasks} canManage={canManage} loading={loading} onStatus={changeStatus} onHistory={openHistory} title={page === "Deadlines" ? "Upcoming and overdue" : page === "Completed History" ? "Completed tasks" : "Tasks"} detail={`${visibleTasks.length} assignments`} empty={page === "Deadlines" ? "No upcoming or overdue deadlines. Nice work!" : page === "Completed History" ? "Completed tasks will appear here." : "No tasks match your search yet."} />
+              {page === "Deadlines" && <div className="deadline-summary"><span><i className="deadline-dot overdue-dot" />{overdueTasks.length} overdue</span><span><i className="deadline-dot soon-dot" />{dueSoonTasks.length} due in {reminderDays} days</span></div>}
+              <div className="task-toolbar">
+                <label className="search-field"><span aria-hidden="true">&#128269;</span><input aria-label="Search tasks" placeholder="Search tasks, projects, people..." value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+                <select aria-label="Filter by project" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}><option>All projects</option>{projects.map((project) => <option key={project.id} value={String(project.id)}>{project.name}</option>)}</select>
+                <select aria-label="Filter by assignee" value={assigneeFilter} onChange={(event) => setAssigneeFilter(event.target.value)}><option>All assignees</option><option value="Unassigned">Unassigned</option>{Array.from(new Map(tasks.filter((task) => task.assigneeId).map((task) => [String(task.assigneeId), task.assignee]))).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+                <select aria-label="Filter by priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option>All priorities</option>{["High", "Medium", "Low"].map((priority) => <option key={priority}>{priority}</option>)}</select>
+                <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All statuses</option>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
+                <select aria-label="Sort tasks" value={sortBy} onChange={(event) => setSortBy(event.target.value)}><option value="priority">Priority: high to low</option><option value="due">Due date: soonest</option></select>
+              </div>
+              <TaskTable tasks={page === "Completed History" ? visibleTasks.filter((task) => task.status === "Done") : visibleTasks} canManage={canManage} loading={loading} onStatus={changeStatus} onHistory={openHistory} showCompleted={page === "Completed History"} title={page === "Deadlines" ? "Upcoming and overdue" : page === "Completed History" ? "Completed tasks" : "Tasks"} detail={`${page === "Completed History" ? visibleTasks.filter((task) => task.status === "Done").length : visibleTasks.length} assignments`} empty={page === "Deadlines" ? "No upcoming or overdue deadlines. Nice work!" : page === "Completed History" ? "Completed tasks will appear here." : "No tasks match your search yet."} />
             </>
           )}
 
@@ -456,7 +527,7 @@ function App() {
                 <button className="button button-primary" onClick={() => { setShowUserForm(!showUserForm); setError(""); }}>＋ Add teammate</button></div>
               {showUserForm && <UserForm form={userForm} setForm={setUserForm} onSubmit={submitUser} onCancel={() => setShowUserForm(false)} saving={saving} />}
               <section className="panel team-panel"><div className="panel-heading"><div><h2>Workspace members</h2><p>{users.length} people have access</p></div></div>
-                <div className="team-list">{users.map((member) => <div className="team-row" key={member.id}><span className="avatar">{member.name.charAt(0).toUpperCase()}</span><div className="team-person"><strong>{member.name}</strong><small>{member.email}</small></div><span className={`role-tag ${member.role.toLowerCase().replaceAll(" ", "-")}`}>{member.role}</span></div>)}</div>
+                <div className="team-list">{users.map((member) => <div className="team-row" key={member.id}><span className="avatar">{member.name.charAt(0).toUpperCase()}</span><div className="team-person"><strong>{member.name}</strong><small>{member.email}</small></div><span className={`role-tag ${member.role.toLowerCase().replaceAll(" ", "-")}`}>{member.role}</span><button className="button button-quiet reset-member-button" onClick={() => { setResetMember(member); setResetPassword(""); setError(""); }}>Reset password</button></div>)}</div>
               </section>
             </>
           )}
@@ -464,6 +535,15 @@ function App() {
         </div>
       </main>
 
+      {resetMember && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setResetMember(null); }}>
+        <form className="history-modal reset-modal" onSubmit={submitPasswordReset}>
+          <button className="modal-close" type="button" aria-label="Close password reset" onClick={() => setResetMember(null)}>×</button>
+          <span className="eyebrow">ACCOUNT SECURITY</span><h2>Reset password</h2><p className="muted">Set a temporary password for {resetMember.name} ({resetMember.email}).</p>
+          {error && <p className="alert alert-error" role="alert">{error}</p>}
+          <label className="reset-password-label">New temporary password<input type="password" autoComplete="new-password" minLength="8" required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} /><small>Use at least 8 characters and share it with the account owner.</small></label>
+          <div className="form-actions"><button className="button button-quiet" type="button" onClick={() => setResetMember(null)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : "Reset password"}</button></div>
+        </form>
+      </div>}
       {historyTask && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryTask(null); }}>
         <section className="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title">
           <button className="modal-close" aria-label="Close task history" onClick={() => setHistoryTask(null)}>×</button>
@@ -491,12 +571,12 @@ function ProjectCard({ project, index, onClick }) {
   return <button className="project-card" onClick={onClick}><div className="project-card-top"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><span className="project-status"><i />{project.status}</span></div><h2>{project.name}</h2><p>{project.description || "A shared space for this project’s tasks and progress."}</p><div className="project-card-meta"><span>{total} {total === 1 ? "task" : "tasks"}</span><span>{project.due ? `Due ${formatDate(project.due)}` : "No deadline"}</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><div className="project-card-foot"><span>{done} completed</span><strong>{percentage}%</strong></div></button>;
 }
 
-function TaskTable({ tasks, canManage, loading, onStatus, onHistory, title, detail, empty }) {
+function TaskTable({ tasks, canManage, loading, onStatus, onHistory, showCompleted = false, title, detail, empty }) {
   return <section className="panel task-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{detail}</p></div><span className="task-count">{tasks.length} {tasks.length === 1 ? "task" : "tasks"}</span></div>
     <div className="table-wrap"><table><thead><tr><th>TASK</th><th>PROJECT</th><th>ASSIGNEE</th><th>PRIORITY</th><th>DUE DATE</th><th>STATUS</th><th aria-label="Actions" /></tr></thead>
       <tbody>{loading ? <tr><td className="table-message" colSpan="7"><Loading /></td></tr> : tasks.length === 0 ? <tr><td className="table-message" colSpan="7">{empty}</td></tr> : tasks.map((task) => {
         const overdue = task.due && task.due < `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}` && task.status !== "Done";
-        return <tr key={task.id}><td><strong className="task-title">{task.title}</strong>{task.description && <small className="task-description">{task.description}</small>}</td><td>{task.project}</td><td>{task.assignee || <span className="unassigned">Unassigned</span>}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span></td><td className={overdue ? "due-overdue" : ""}>{overdue && <span className="overdue-label">OVERDUE · </span>}{formatDate(task.due)}</td><td><select className={`status-select status-${task.status.toLowerCase().replaceAll(" ", "-")}`} aria-label={`Status for ${task.title}`} value={task.status} disabled={!canManage && !task.assigneeId} onChange={(event) => onStatus(task, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></td><td><button className="history-button" title="View task history" aria-label={`View history for ${task.title}`} onClick={() => onHistory(task)}>↗</button></td></tr>;
+        return <tr key={task.id}><td><strong className="task-title">{task.title}</strong>{task.description && <small className="task-description">{task.description}</small>}{showCompleted && <small className="task-completed-meta">{task.completedAt ? `Completed ${new Date(task.completedAt.replace(" ", "T")).toLocaleString()} by ${task.completedBy || "a teammate"}` : "Completion details unavailable"}</small>}</td><td>{task.project}</td><td>{task.assignee || <span className="unassigned">Unassigned</span>}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span></td><td className={overdue ? "due-overdue" : ""}>{overdue && <span className="overdue-label">OVERDUE · </span>}{formatDate(task.due)}</td><td><select className={`status-select status-${task.status.toLowerCase().replaceAll(" ", "-")}`} aria-label={`Status for ${task.title}`} value={task.status} disabled={!canManage && !task.assigneeId} onChange={(event) => onStatus(task, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></td><td><button className="history-button" title="View task history" aria-label={`View history for ${task.title}`} onClick={() => onHistory(task)}>↗</button></td></tr>;
       })}</tbody></table></div>
   </section>;
 }

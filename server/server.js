@@ -183,6 +183,23 @@ app.post("/api/users", requireAuth, allowRoles("Administrator"), async (req, res
     }
 });
 
+app.patch("/api/users/:id/password", requireAuth, allowRoles("Administrator"), async (req, res, next) => {
+    try {
+        const userId = req.params.id;
+        const password = String(req.body.password || "");
+        if (!validId(userId) || password.length < 8) {
+            fail(400, "Provide a valid account and a password with at least 8 characters.");
+        }
+        const [users] = await db.query("SELECT user_id FROM users WHERE user_id = ?", [userId]);
+        if (!users.length) fail(404, "Account not found.");
+        const passwordHash = await bcrypt.hash(password, 12);
+        await db.query("UPDATE users SET password = ? WHERE user_id = ?", [passwordHash, userId]);
+        res.json({ message: "Password reset successfully." });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.get("/api/projects", requireAuth, async (req, res, next) => {
     try {
         const memberFilter = req.user.role === "Team Member"
@@ -267,10 +284,18 @@ app.get("/api/tasks", requireAuth, async (req, res, next) => {
                 t.assigned_to AS assigneeId, u.full_name AS assignee,
                 t.created_by AS createdBy, t.priority, t.status,
                 DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due,
-                DATE_FORMAT(t.created_at, '%Y-%m-%d') AS createdAt
+                DATE_FORMAT(t.created_at, '%Y-%m-%d') AS createdAt,
+                DATE_FORMAT(completion.changed_at, '%Y-%m-%d %H:%i:%s') AS completedAt,
+                completed_user.full_name AS completedBy
              FROM tasks t
              JOIN projects p ON p.project_id = t.project_id
              LEFT JOIN users u ON u.user_id = t.assigned_to
+             LEFT JOIN task_history completion ON completion.history_id = (
+                SELECT h.history_id FROM task_history h
+                WHERE h.task_id = t.task_id AND h.new_status = 'Done'
+                ORDER BY h.changed_at DESC, h.history_id DESC LIMIT 1
+             )
+             LEFT JOIN users completed_user ON completed_user.user_id = completion.changed_by
              ${where}
              ORDER BY (t.due_date IS NULL), t.due_date ASC, t.created_at DESC`,
             params
@@ -351,8 +376,21 @@ app.patch("/api/tasks/:id/status", requireAuth, async (req, res, next) => {
                 [taskId, req.user.id, task.status, status]
             );
         }
+        let completion = { completedAt: null, completedBy: null };
+        if (status === "Done") {
+            const [completionRows] = await connection.query(
+                `SELECT DATE_FORMAT(h.changed_at, '%Y-%m-%d %H:%i:%s') AS completedAt,
+                    u.full_name AS completedBy
+                 FROM task_history h
+                 LEFT JOIN users u ON u.user_id = h.changed_by
+                 WHERE h.task_id = ? AND h.new_status = 'Done'
+                 ORDER BY h.changed_at DESC, h.history_id DESC LIMIT 1`,
+                [taskId]
+            );
+            completion = completionRows[0] || completion;
+        }
         await connection.commit();
-        res.json({ id: Number(taskId), status });
+        res.json({ id: Number(taskId), status, ...completion });
     } catch (error) {
         if (connection) await connection.rollback();
         next(error);

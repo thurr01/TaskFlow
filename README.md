@@ -62,6 +62,18 @@ Task statuses are **To Do**, **In Progress**, and **Done**. Priorities are **Low
 
 5. On the first visit, create the initial administrator account. Once setup is complete, the administrator can create Project Manager and Team Member accounts from **Team**.
 
+### Account recovery
+
+An Administrator can reset a teammate’s password from **Team → Reset password**. The new password must be at least 8 characters; share it with the account owner through a trusted channel.
+
+If no Administrator can sign in, run the local recovery command from the `server` directory. It promotes the selected existing account to Administrator and prints a generated temporary password once:
+
+```powershell
+node recover-admin.js account@example.com
+```
+
+This command requires a working `server/.env` and database access. Only run it on a machine you trust, and change the temporary password after signing in.
+
 To point the frontend at a different API URL, set `VITE_API_URL` in a `client/.env` file, for example `VITE_API_URL=http://localhost:5000/api`.
 
 ## API
@@ -76,6 +88,7 @@ All endpoints except `/`, `/api/auth/status`, `/api/auth/register`, and `/api/au
 | `POST` | `/api/auth/login` | Sign in |
 | `GET` | `/api/users` | List workspace members (Administrator / Project Manager) |
 | `POST` | `/api/users` | Create a user (Administrator) |
+| `PATCH` | `/api/users/:id/password` | Reset a user password (Administrator) |
 | `GET` | `/api/projects` | List visible projects |
 | `POST` | `/api/projects` | Create a project (Administrator / Project Manager) |
 | `GET` | `/api/tasks` | List visible tasks; accepts `projectId`, `status`, and `search` filters |
