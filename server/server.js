@@ -18,7 +18,7 @@ const projectStatuses = ["Active", "Completed", "On Hold"];
 app.use(cors({
     origin: process.env.CLIENT_ORIGIN || "http://localhost:5173"
 }));
-app.use(express.json({ limit: "100kb" }));
+app.use(express.json({ limit: "1mb" }));
 
 function fail(status, message) {
     const error = new Error(message);
@@ -132,7 +132,7 @@ app.post("/api/auth/login", async (req, res, next) => {
         const email = String(req.body.email || "").trim().toLowerCase();
         const password = String(req.body.password || "");
         const [users] = await db.query(
-            "SELECT user_id, full_name, email, password, role FROM users WHERE email = ? LIMIT 1",
+            "SELECT user_id, full_name, email, password, role, avatar_data FROM users WHERE email = ? LIMIT 1",
             [email]
         );
         if (!users.length || !(await bcrypt.compare(password, users[0].password))) {
@@ -141,8 +141,22 @@ app.post("/api/auth/login", async (req, res, next) => {
         const user = users[0];
         res.json({
             token: issueToken(user),
-            user: { id: user.user_id, name: user.full_name, email: user.email, role: user.role }
+            user: { id: user.user_id, name: user.full_name, email: user.email, role: user.role, avatar: user.avatar_data }
         });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.patch("/api/auth/avatar", requireAuth, async (req, res, next) => {
+    try {
+        const avatar = req.body.avatar;
+        if (avatar !== null && (typeof avatar !== "string" || avatar.length > 700000 ||
+            !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar))) {
+            fail(400, "Choose a valid image under 8 MB.");
+        }
+        await db.query("UPDATE users SET avatar_data = ? WHERE user_id = ?", [avatar, req.user.id]);
+        res.json({ avatar });
     } catch (error) {
         next(error);
     }
@@ -168,7 +182,7 @@ app.patch("/api/auth/password", requireAuth, async (req, res, next) => {
 app.get("/api/users", requireAuth, allowRoles("Administrator", "Project Manager"), async (req, res, next) => {
     try {
         const [users] = await db.query(
-            "SELECT user_id AS id, full_name AS name, email, role FROM users ORDER BY full_name"
+            "SELECT user_id AS id, full_name AS name, email, role, avatar_data AS avatar FROM users ORDER BY full_name"
         );
         res.json(users);
     } catch (error) {

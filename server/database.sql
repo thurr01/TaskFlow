@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS users (
     password VARCHAR(255) NOT NULL,
     role ENUM('Administrator', 'Project Manager', 'Team Member')
         NOT NULL DEFAULT 'Team Member',
+    avatar_data MEDIUMTEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_users_role (role)
 );

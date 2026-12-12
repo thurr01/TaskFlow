@@ -970,6 +970,91 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .auth-content { padding: 28px 17px 38px; }
   .auth-card { padding: 25px 21px; border-radius: 19px; }
 }
+
+/* Profile photo controls and shared avatar rendering. */
+.avatar, .top-avatar-image, .account-menu-avatar, .member-avatar, .project-team-avatar { position: relative; overflow: hidden; }
+.avatar img, .top-avatar-image img, .account-menu-avatar img, .member-avatar img, .project-team-avatar img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.top-avatar.account-menu-button { overflow: hidden; padding: 0; }
+.top-avatar-image { display: grid; width: 100%; height: 100%; place-items: center; border-radius: inherit; background: linear-gradient(145deg, #a895ff, #644fe0); color: white; font-size: 13px; }
+.account-menu-identity { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 8px 8px 12px; border-bottom: 1px solid #efedf7; }
+.account-menu-identity > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.account-menu-identity > span:last-child strong, .account-menu-identity > span:last-child small { overflow: hidden; padding: 0; border: 0; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-identity > span:last-child strong { color: #29304e; font-size: 11px; }
+.account-menu-identity > span:last-child small { color: #8289a1; font-size: 9px; }
+.account-menu-avatar { display: grid; width: 38px; height: 38px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: linear-gradient(145deg, #a895ff, #644fe0); color: white; font-size: 13px; font-weight: 700; }
+.account-photo-action { display: block; margin-top: 5px; padding: 10px 9px; border-radius: 8px; color: #5e49d4; cursor: pointer; font-size: 10px; font-weight: 700; }
+.account-photo-action:hover { background: #f4f1ff; }
+.account-photo-action input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+.account-photo-action:focus-within { outline: 3px solid rgb(123 101 238 / 40%); outline-offset: 2px; }
+.account-menu-popover > button.account-remove-photo { color: #8389a0; font-size: 9px; }
+.account-menu-popover > button:disabled { cursor: wait; opacity: .6; }
+@media (max-width: 600px) {
+  .account-menu-popover { width: min(240px, calc(100vw - 30px)); }
+}
 @supports not ((backdrop-filter: blur(1px))) {
   .sidebar, .topbar, .panel, .stat-card, .project-card, .task-toolbar, .project-status-toolbar, .form-panel, .auth-card, .notification-popover, .account-menu-popover, .history-modal { background-color: #fff; }
+}
+
+/* Dashboard data visuals: cards, project teams, and deadline metadata. */
+.stat-card { min-height: 148px; }
+.stat-value-line { display: flex; min-height: 47px; align-items: center; justify-content: space-between; gap: 9px; }
+.stat-value-line .stat-value { margin-top: 10px; }
+.stat-mini-bars { display: flex; height: 39px; align-items: end; gap: 5px; padding: 0 3px 2px; }
+.stat-mini-bars i { width: 8px; height: var(--bar-height); min-height: 5px; border-radius: 5px 5px 2px 2px; background: linear-gradient(180deg, #9c8bff, #6450df); box-shadow: 0 3px 8px rgb(100 80 220 / 18%); }
+.stat-mini-bars i:nth-child(2n) { background: linear-gradient(180deg, #b6aaff, #8171ed); }
+.stat-ring { position: relative; display: grid; width: 46px; height: 46px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: conic-gradient(from -90deg, #43bd91 var(--stat-progress), rgb(63 185 139 / 14%) 0); }
+.stat-ring::before { position: absolute; width: 36px; height: 36px; border-radius: 50%; background: rgb(255 255 255 / 94%); content: ""; }
+.stat-ring i { position: relative; color: #247d60; font-size: 9px; font-style: normal; font-weight: 800; }
+.stat-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.stat-badge > i, .project-row-status > i { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px rgb(255 255 255 / 48%); }
+.badge-orange { border-color: rgb(215 147 57 / 15%); background: rgb(255 245 225 / 82%); color: #b77921; }
+.badge-rose { border-color: rgb(213 100 96 / 15%); background: rgb(255 238 237 / 85%); color: #bc514e; }
+.badge-positive { border-color: rgb(53 160 111 / 15%); background: rgb(230 249 239 / 90%); color: #26835c; }
+.project-row { display: grid; grid-template-columns: 44px minmax(150px, 1fr) auto auto; align-items: center; gap: 13px; border-radius: 13px; }
+.project-row-team { display: flex; align-items: center; padding-left: 5px; }
+.project-team-avatar, .project-team-more { display: grid; width: 29px; height: 29px; flex: 0 0 auto; place-items: center; margin-left: -7px; border: 2px solid rgb(255 255 255 / 95%); border-radius: 50%; background: linear-gradient(145deg, #e8e3ff, #c9befa); box-shadow: 0 3px 9px rgb(52 48 105 / 12%); color: #5c48cf; font-size: 9px; font-style: normal; font-weight: 800; }
+.project-team-avatar:first-child { margin-left: 0; }
+.project-team-avatar.member-avatar-1 { background: linear-gradient(145deg, #d8f5e9, #a5e4ca); color: #278660; }
+.project-team-avatar.member-avatar-2 { background: linear-gradient(145deg, #fff0d8, #f6d2a1); color: #a66c20; }
+.project-team-avatar.member-avatar-3 { background: linear-gradient(145deg, #e1efff, #b9d4fb); color: #4873ba; }
+.project-team-more { background: #f0edff; color: #6550d5; }
+.project-row-status { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.status-pill-not-started { border-color: rgb(113 123 151 / 13%); background: rgb(242 244 249 / 88%); color: #6c7896; }
+.status-pill-active { border-color: rgb(98 79 219 / 13%); background: rgb(241 238 255 / 90%); color: #644ed4; }
+.status-pill-completed { border-color: rgb(51 161 111 / 14%); background: rgb(231 248 239 / 90%); color: #27835c; }
+.status-pill-on-hold { border-color: rgb(202 146 54 / 15%); background: rgb(255 245 224 / 90%); color: #aa7626; }
+.panel-icon.calendar-heading-icon { font-family: 'DM Sans', sans-serif; font-size: 18px; }
+.reminder-item { align-items: center; }
+.reminder-date-stack { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 7px; }
+.reminder-date-stack > time { padding: 6px 9px; border: 1px solid rgb(101 80 218 / 9%); border-radius: 10px; background: rgb(245 242 255 / 82%); color: #604bd0; font-size: 10px; font-weight: 750; white-space: nowrap; }
+.reminder-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.reminder-tag { padding: 4px 6px; border: 1px solid transparent; border-radius: 999px; font-size: 8px; font-style: normal; font-weight: 700; line-height: 1; white-space: nowrap; }
+.reminder-tag.priority-high { border-color: rgb(215 101 97 / 12%); background: #fff0ef; color: #c55450; }
+.reminder-tag.priority-medium { border-color: rgb(203 145 60 / 12%); background: #fff6e9; color: #ad7726; }
+.reminder-tag.priority-low { border-color: rgb(56 155 110 / 12%); background: #eaf8f0; color: #35845f; }
+.reminder-tag.state-tag { background: #edf2ff; color: #4e6dba; }
+.reminder-tag.state-tag.status-done { background: #e8f7ee; color: #32865e; }
+.reminder-tag.timing-tag { background: #f0edff; color: #6550d5; }
+.reminder-tag.timing-tag.is-overdue { background: #fff0ef; color: #c55450; }
+@media (max-width: 1100px) {
+  .dashboard-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .stat-value-line { min-height: 42px; flex-wrap: wrap; }
+  .stat-mini-bars { height: 31px; gap: 4px; }
+  .stat-mini-bars i { width: 6px; }
+  .stat-ring { width: 40px; height: 40px; }
+  .stat-ring::before { width: 31px; height: 31px; }
+  .stat-badge { gap: 4px; padding: 5px 7px; font-size: 8px; }
+  .project-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 10px; padding: 12px 4px; }
+  .project-row .project-mark { width: 38px; height: 38px; }
+  .project-row-team { grid-column: 2; grid-row: 2; }
+  .project-row-status { grid-column: 3; grid-row: 1 / span 2; padding: 6px 8px; font-size: 8px; }
+  .project-row-main { grid-column: 2; grid-row: 1; }
+  .project-row-team { margin-top: 1px; }
+  .project-row-status + * { grid-row: 2; }
+  .reminder-item { align-items: flex-start; gap: 9px; }
+  .reminder-date-stack { max-width: 48%; }
+  .reminder-tags { gap: 3px; }
+  .reminder-tag { padding: 4px 5px; font-size: 7px; }
 }

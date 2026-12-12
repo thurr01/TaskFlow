@@ -47,6 +47,15 @@ async function initialize() {
     for (const statement of statements) {
         await pool.query(statement);
     }
+
+    // Add profile photos to existing workspaces without replacing user records.
+    const [avatarColumns] = await pool.query(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar_data'",
+        [process.env.DB_NAME]
+    );
+    if (!avatarColumns.length) {
+        await pool.query("ALTER TABLE users ADD COLUMN avatar_data MEDIUMTEXT NULL AFTER role");
+    }
 }
 
 module.exports = {

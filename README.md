@@ -66,7 +66,7 @@ Task statuses are **To Do**, **In Progress**, and **Done**. Priorities are **Low
 
 An Administrator can reset a teammate’s password from **Team → Reset password**. The new password must be at least 8 characters; share it with the account owner through a trusted channel.
 
-Signed-in users can change their own password from the profile button in the top bar. Administrators and Project Managers can update project status and filter the Projects page by Active, Completed, or On Hold.
+Signed-in users can change their password and add or remove their profile photo from the account menu in the top bar. Profile photos are saved with the user account and shown in team and project avatars. Administrators and Project Managers can update project status and filter the Projects page by Active, Completed, or On Hold.
 
 If no Administrator can sign in, run the local recovery command from the `server` directory. It promotes the selected existing account to Administrator and prints a generated temporary password once:
 

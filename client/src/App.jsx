@@ -206,7 +206,7 @@ function App() {
   const completionRate = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : 0;
   const dashboardMembers = users.length
     ? users.slice(0, 4)
-    : Array.from(new Map(tasks.filter((task) => task.assigneeId).map((task) => [String(task.assigneeId), { id: task.assigneeId, name: task.assignee, role: "Assigned" }])).values()).slice(0, 4);
+    : Array.from(new Map(tasks.filter((task) => task.assigneeId).map((task) => [String(task.assigneeId), { id: task.assigneeId, name: task.assignee, avatar: String(task.assigneeId) === String(user?.id) ? user.avatar : null, role: "Assigned" }])).values()).slice(0, 4);
 
   const visibleTasks = useMemo(() => tasks.filter((task) => {
     const matchesStatus = statusFilter === "All statuses" || task.status === statusFilter;
@@ -236,6 +236,60 @@ function App() {
     const nextDismissed = dismissedNotifications.filter((key) => key !== `${task.id}:${task.due}`);
     setDismissedNotifications(nextDismissed);
     localStorage.setItem(`taskflow-dismissed-notifications-${user?.id || "guest"}`, JSON.stringify(nextDismissed));
+  }
+
+  async function saveProfileAvatar(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 8 * 1024 * 1024) {
+      setError("Choose a JPG, PNG, or WebP image under 8 MB.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const image = await createImageBitmap(file);
+      const side = 320;
+      const scale = Math.min(side / image.width, side / image.height, 1);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      image.close();
+      const avatar = canvas.toDataURL("image/jpeg", 0.78);
+      if (avatar.length > 700000) throw new Error("This image could not be resized small enough. Please choose another photo.");
+      const result = await request("/auth/avatar", { method: "PATCH", body: JSON.stringify({ avatar }) });
+      const updatedUser = { ...user, avatar: result.avatar };
+      localStorage.setItem("taskflow-user", JSON.stringify(updatedUser));
+      setUser(updatedUser);
+      setUsers((current) => current.map((member) => String(member.id) === String(user.id) ? { ...member, avatar: result.avatar } : member));
+      setNotice("Profile photo updated.");
+    } catch (photoError) {
+      setError(photoError.message || "The profile photo could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeProfileAvatar() {
+    setSaving(true);
+    setError("");
+    try {
+      await request("/auth/avatar", { method: "PATCH", body: JSON.stringify({ avatar: null }) });
+      const updatedUser = { ...user, avatar: null };
+      localStorage.setItem("taskflow-user", JSON.stringify(updatedUser));
+      setUser(updatedUser);
+      setUsers((current) => current.map((member) => String(member.id) === String(user.id) ? { ...member, avatar: null } : member));
+      setNotice("Profile photo removed.");
+    } catch (photoError) {
+      setError(photoError.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   function signOut() {
@@ -507,7 +561,7 @@ function App() {
             <span>Keep your team moving forward.</span>
           </div>
           <button className="profile-button" onClick={signOut} title="Sign out">
-            <span className="avatar">{user.name?.charAt(0).toUpperCase()}</span>
+            <AvatarImage className="avatar" name={user.name} avatar={user.avatar} />
             <span className="profile-copy"><strong>{user.name}</strong><small>{user.role}</small></span>
             <span className="signout-icon">Log out</span>
           </button>
@@ -536,8 +590,8 @@ function App() {
               </section>}
             </div>
             <div className="account-menu-wrap">
-              <button className="top-avatar account-menu-button" aria-label="Open account menu" title="Account menu" aria-expanded={showAccountMenu} onClick={() => setShowAccountMenu(!showAccountMenu)}>{user.name?.charAt(0).toUpperCase()}</button>
-              {showAccountMenu && <div className="account-menu-popover"><strong>{user.name}</strong><small>{user.email}</small><button onClick={() => { setShowAccountMenu(false); setShowPasswordChange(true); setPasswordChangeForm({ currentPassword: "", newPassword: "", confirmPassword: "" }); setError(""); }}>Change password</button><button className="account-logout-button" onClick={() => { setShowAccountMenu(false); signOut(); }}>Log out</button></div>}
+              <button className="top-avatar account-menu-button" aria-label="Open account menu" title="Account menu" aria-expanded={showAccountMenu} onClick={() => setShowAccountMenu(!showAccountMenu)}><AvatarImage className="top-avatar-image" name={user.name} avatar={user.avatar} /></button>
+              {showAccountMenu && <div className="account-menu-popover"><div className="account-menu-identity"><AvatarImage className="account-menu-avatar" name={user.name} avatar={user.avatar} /><span><strong>{user.name}</strong><small>{user.email}</small></span></div><label className="account-photo-action">{saving ? "Saving photo…" : user.avatar ? "Change profile photo" : "Add profile photo"}<input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose profile photo" disabled={saving} onChange={saveProfileAvatar} /></label>{user.avatar && <button className="account-remove-photo" disabled={saving} onClick={removeProfileAvatar}>Remove photo</button>}<button onClick={() => { setShowAccountMenu(false); setShowPasswordChange(true); setPasswordChangeForm({ currentPassword: "", newPassword: "", confirmPassword: "" }); setError(""); }}>Change password</button><button className="account-logout-button" onClick={() => { setShowAccountMenu(false); signOut(); }}>Log out</button></div>}
             </div>
           </div>
         </header>
@@ -555,32 +609,40 @@ function App() {
               </div>
               {showTaskForm && <TaskForm form={taskForm} setForm={setTaskForm} projects={projects} users={users} onSubmit={submitTask} onCancel={() => setShowTaskForm(false)} saving={saving} />}
               <section className="stat-grid" aria-label="Task summary">
-                <StatCard label="Total tasks" value={tasks.length} hint="Across your workspace" color="blue" icon="▤" />
-                <StatCard label="Completed" value={completedTasks} hint={`${completionRate}% of all tasks`} color="green" icon="✓" />
-                <StatCard label="In progress" value={inProgressTasks} hint="Work underway" color="orange" icon="↗" />
-                <StatCard label="Overdue" value={overdueTasks.length} hint={overdueTasks.length ? "Needs attention" : "All caught up!"} color="rose" icon="!" />
+                <StatCard label="Total tasks" value={tasks.length} hint="Across your workspace" color="blue" icon="▤" kind="bars" chartValues={[todoTasks, inProgressTasks, completedTasks, overdueTasks.length]} />
+                <StatCard label="Completed" value={completedTasks} hint={`${completionRate}% of all tasks`} color="green" icon="✓" kind="ring" percentage={completionRate} />
+                <StatCard label="In progress" value={inProgressTasks} hint="Work underway" color="orange" icon="↗" badge="In progress" />
+                <StatCard label="Overdue" value={overdueTasks.length} hint={overdueTasks.length ? "Needs attention" : "All caught up!"} color="rose" icon="!" badge={overdueTasks.length ? "Needs attention" : "On track"} />
               </section>
               <div className="dashboard-grid">
                 <section className="panel project-panel">
                   <div className="panel-heading"><div><h2>Projects</h2><p>A snapshot of your active work</p></div><button className="text-button" onClick={() => setPage("Projects")}>View all <span>→</span></button></div>
                   {projects.length === 0 ? <EmptyState title="No projects yet" detail="Create a project to give your tasks a home." action={canManage ? <button className="text-button" onClick={() => { setPage("Projects"); setShowProjectForm(true); }}>Create a project →</button> : null} /> :
-                    <div className="project-list">{projects.slice(0, 4).map((project, index) => <ProjectRow key={project.id} project={project} index={index} />)}</div>}
+                    <div className="project-list">{projects.slice(0, 4).map((project, index) => {
+                      const projectTasks = tasks.filter((task) => String(task.projectId) === String(project.id));
+                      const team = [...new Map(projectTasks.filter((task) => task.assigneeId || task.assignee).map((task) => {
+                        const member = users.find((person) => String(person.id) === String(task.assigneeId));
+                        const name = member?.name || task.assignee;
+                        return [String(task.assigneeId || name), { id: task.assigneeId || name, name, avatar: member?.avatar || (String(task.assigneeId) === String(user.id) ? user.avatar : null) }];
+                      })).values()];
+                      return <ProjectRow key={project.id} project={project} index={index} team={team} tasks={projectTasks} />;
+                    })}</div>}
                 </section>
                 <section className="panel reminders-panel">
-                  <div className="panel-heading"><div><h2>Coming up</h2><p>Deadlines to keep in view</p></div><span className="panel-icon">◷</span></div>
+                  <div className="panel-heading"><div><h2>Coming up</h2><p>Deadlines to keep in view</p></div><span className="panel-icon calendar-heading-icon" aria-label="Calendar">▦</span></div>
                   {overdueTasks.length + dueSoonTasks.length === 0
                     ? <div className="all-clear"><span>✓</span><strong>All clear</strong><p>No overdue tasks or deadlines in the next {reminderDays} days.</p></div>
                     : <div className="reminder-list">{[...overdueTasks, ...dueSoonTasks].slice(0, 4).map((task) => <button className="reminder-item" key={task.id} onClick={() => { setPage("Deadlines"); }}>
                       <span className={`reminder-dot ${task.due < todayString ? "is-overdue" : ""}`} />
-                      <span className="reminder-copy"><strong>{task.title}</strong><small>{task.project} · {task.due < todayString ? "Overdue" : "Due soon"}</small></span>
-                      <time>{formatDate(task.due)}</time>
+                      <span className="reminder-copy"><strong>{task.title}</strong><small>{task.project} · {task.assignee || "Unassigned"}</small></span>
+                      <span className="reminder-date-stack"><time>{formatDate(task.due)}</time><span className="reminder-tags"><i className={`reminder-tag priority-tag priority-${task.priority.toLowerCase()}`}>{task.priority} priority</i><i className={`reminder-tag state-tag status-${task.status.toLowerCase().replaceAll(" ", "-")}`}>{task.status}</i><i className={`reminder-tag timing-tag ${task.due < todayString ? "is-overdue" : ""}`}>{task.due < todayString ? "Overdue" : "Upcoming"}</i></span></span>
                     </button>)}</div>}
                 </section>
               </div>
               <div className="insight-grid">
                 <section className="panel team-preview-panel">
                   <div className="panel-heading"><div><h2>Team members</h2><p>{users.length || dashboardMembers.length} people in this workspace</p></div>{isAdmin && <button className="text-button" onClick={() => setPage("Team")}>View team <span>→</span></button>}</div>
-                  {dashboardMembers.length ? <div className="member-strip">{dashboardMembers.map((member, index) => <div className="member-chip" key={member.id}><span className={`member-avatar member-avatar-${index % 4}`}>{member.name?.charAt(0).toUpperCase()}</span><strong>{member.name}</strong><small>{member.role}</small></div>)}{isAdmin && <button className="invite-chip" onClick={() => { setPage("Team"); setShowUserForm(true); }} aria-label="Invite a teammate"><span>+</span><small>Invite</small></button>}</div> : <p className="insight-empty">Assign a task to bring your team into view.</p>}
+                  {dashboardMembers.length ? <div className="member-strip">{dashboardMembers.map((member, index) => <div className="member-chip" key={member.id}><AvatarImage className={`member-avatar member-avatar-${index % 4}`} name={member.name} avatar={member.avatar} /><strong>{member.name}</strong><small>{member.role}</small></div>)}{isAdmin && <button className="invite-chip" onClick={() => { setPage("Team"); setShowUserForm(true); }} aria-label="Invite a teammate"><span>+</span><small>Invite</small></button>}</div> : <p className="insight-empty">Assign a task to bring your team into view.</p>}
                 </section>
                 <section className="panel progress-panel">
                   <div className="panel-heading"><div><h2>Task progress</h2><p>A snapshot of work across the workspace</p></div><span className="progress-period">Overall</span></div>
@@ -627,7 +689,7 @@ function App() {
                 <button className="button button-primary" onClick={() => { setShowUserForm(!showUserForm); setError(""); }}>＋ Add teammate</button></div>
               {showUserForm && <UserForm form={userForm} setForm={setUserForm} onSubmit={submitUser} onCancel={() => setShowUserForm(false)} saving={saving} />}
               <section className="panel team-panel"><div className="panel-heading"><div><h2>Workspace members</h2><p>{users.length} people have access</p></div></div>
-                <div className="team-list">{users.map((member) => <div className="team-row" key={member.id}><span className="avatar">{member.name.charAt(0).toUpperCase()}</span><div className="team-person"><strong>{member.name}</strong><small>{member.email}</small></div><span className={`role-tag ${member.role.toLowerCase().replaceAll(" ", "-")}`}>{member.role}</span><button className="button button-quiet reset-member-button" onClick={() => { setResetMember(member); setResetPassword(""); setError(""); }}>Reset password</button></div>)}</div>
+                <div className="team-list">{users.map((member) => <div className="team-row" key={member.id}><AvatarImage className="avatar" name={member.name} avatar={member.avatar} /><div className="team-person"><strong>{member.name}</strong><small>{member.email}</small></div><span className={`role-tag ${member.role.toLowerCase().replaceAll(" ", "-")}`}>{member.role}</span><button className="button button-quiet reset-member-button" onClick={() => { setResetMember(member); setResetPassword(""); setError(""); }}>Reset password</button></div>)}</div>
               </section>
             </>
           )}
@@ -666,13 +728,40 @@ function App() {
   );
 }
 
-function StatCard({ label, value, hint, color, icon }) {
-  return <article className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${color}`}>{icon}</span></div><strong className="stat-value">{value}</strong><small>{hint}</small></article>;
+function AvatarImage({ className, name, avatar, title }) {
+  return <span className={className} title={title || name} aria-label={name}>{avatar ? <img src={avatar} alt="" /> : name?.charAt(0).toUpperCase()}</span>;
 }
 
-function ProjectRow({ project, index }) {
-  const percentage = project.taskCount ? Math.round((Number(project.completedCount || 0) / project.taskCount) * 100) : 0;
-  return <div className="project-row"><span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span><div className="project-row-main"><div className="project-row-title"><strong>{project.name}</strong><span>{percentage}%</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><small>{project.taskCount} {project.taskCount === 1 ? "task" : "tasks"}{project.due ? ` · Due ${formatDate(project.due)}` : ""}</small></div></div>;
+function StatCard({ label, value, hint, color, icon, kind, chartValues = [], percentage = 0, badge }) {
+  const chartMax = Math.max(...chartValues, 1);
+  return <article className={`stat-card stat-card-${color}`}>
+    <div className="stat-top"><span>{label}</span><span className={`stat-icon ${color}`}>{icon}</span></div>
+    <div className="stat-value-line"><strong className="stat-value">{value}</strong>
+      {kind === "ring" && <span className="stat-ring" style={{ "--stat-progress": `${percentage}%` }} aria-label={`${percentage}% complete`}><i>{percentage}%</i></span>}
+      {kind === "bars" && <span className="stat-mini-bars" role="img" aria-label="Task counts by status">{chartValues.map((amount, index) => <i key={index} title={`${amount} tasks`} style={{ "--bar-height": `${Math.max(12, amount / chartMax * 100)}%` }} />)}</span>}
+      {badge && <span className={`stat-badge ${color === "rose" && value === 0 ? "badge-positive" : `badge-${color}`}`}><i />{badge}</span>}
+    </div>
+    <small>{hint}</small>
+  </article>;
+}
+
+function ProjectRow({ project, index, team = [], tasks = [] }) {
+  const total = tasks.length || Number(project.taskCount || 0);
+  const completed = tasks.length ? tasks.filter((task) => task.status === "Done").length : Number(project.completedCount || 0);
+  const percentage = total ? Math.round((completed / total) * 100) : 0;
+  const projectStatus = project.status === "Completed" || (total > 0 && completed === total)
+    ? "Completed"
+    : project.status === "On Hold" ? "On hold"
+      : total === 0 || tasks.every((task) => task.status === "To Do") ? "Not started" : "Active";
+  return <div className="project-row">
+    <span className={`project-mark mark-${index % 4}`}>{project.name.charAt(0).toUpperCase()}</span>
+    <div className="project-row-main"><div className="project-row-title"><strong>{project.name}</strong><span>{percentage}%</span></div><div className="progress-track"><span style={{ width: `${percentage}%` }} /></div><small>{total} {total === 1 ? "task" : "tasks"}{project.due ? ` · Due ${formatDate(project.due)}` : ""}</small></div>
+    <div className="project-row-team" aria-label={team.length ? `Assigned team: ${team.map((member) => member.name).join(", ")}` : "No assigned team members"}>
+      {team.slice(0, 3).map((member, memberIndex) => <AvatarImage className={`project-team-avatar member-avatar-${memberIndex % 4}`} key={member.id} title={member.name} name={member.name} avatar={member.avatar} />)}
+      {team.length > 3 && <span className="project-team-more">+{team.length - 3}</span>}
+    </div>
+    <span className={`project-row-status status-pill-${projectStatus.toLowerCase().replaceAll(" ", "-")}`}><i />{projectStatus}</span>
+  </div>;
 }
 
 function ProjectCard({ project, index, onClick, canManage, onStatus }) {
